@@ -2,36 +2,21 @@
 
 An independent, experimental branch of [Toyz/piney_apples](https://github.com/Toyz/piney_apples) for testing presentation on Steam Deck. The development branch starts at [ac6d185](https://github.com/Toyz/piney_apples/commit/ac6d185cf6528984ca873741ae09b4d3d7108baf), the same revision used for our baseline and GPU measurements. Toyz wrote the Modern renderer. This branch adds a choice of detail, pacing, render-only poses, timing logs and separate launch scripts. Existing licensing and attribution apply. Use your own game data.
 
-If you just want to play, use the prebuilt Linux archive and its [first-run instructions](deck/START-HERE.txt). The source archive is for working on the project. You can ignore it until you are ready.
+## Get the Deck code
 
-## Your first Git repository
+This fork keeps the preview on the `deck` branch. Choose it in GitHub's branch selector to browse the changes. The default branch tracks a different revision. This is a source checkout. If you have the prebuilt preview, follow the [first-run instructions](deck/START-HERE.txt).
 
-Think of the repository as the code and its history. A commit is a checkpoint. A branch gives you a named place to make changes. The included local branch is called `deck`. It contains our checkpoints starting with the verified upstream base. The source package is a shallow repository, so older history is omitted to keep it small.
-
-Extract the source archive into a writable location. Open a terminal in the folder containing this file. These commands only inspect the code.
+To work on the code, run these commands in a terminal with Git installed.
 
 ```sh
+git clone --branch deck https://github.com/MisterCletus/piney_apples.git
+cd piney_apples
 git status
-git log --oneline --decorate -6
-git diff --stat deck-base..deck
+git log --oneline -6
+git diff --stat ac6d185cf6528984ca873741ae09b4d3d7108baf..HEAD
 ```
 
-For a small first edit, run `git switch -c my-notes`, add a note about your test to a new file called `NOTES.md` and run `git status`. If you want to keep it, use `git add NOTES.md` and `git commit -m "Record my first Deck test"`. Git might ask for your author name and email. A GitHub-provided no-reply address is fine. Once the commit is saved, `git switch deck` returns to the original preview branch. Your note stays on `my-notes`.
-
-## Optional GitHub fork
-
-Nothing has been published. GitHub is optional for running and editing locally. To host your own copy later, sign in and open [Create a fork](https://github.com/Toyz/piney_apples/fork). Choose your own account, keep the repository name piney_apples and create the fork. Check its visibility before publishing changes. The website starts with Toyz's code. The local `deck` branch contains the modifications.
-
-To connect this local copy, replace YOUR-USERNAME below with the owner of your fork. The packaged repository has no push destination. Check the destination before the final command, which publishes your branch. That command leaves the fork's default branch alone. GitHub may prompt you to authenticate.
-
-```sh
-git remote add origin https://github.com/YOUR-USERNAME/piney_apples.git
-git remote -v
-git status
-git push -u origin deck
-```
-
-Select the `deck` branch on GitHub to see the changes. You can stop there. Sending Toyz a pull request is a separate choice. Keep game data, saves, local logs and build artifacts outside the repository. If you want the earlier history, add the upstream remote once and fetch it with `git remote add upstream https://github.com/Toyz/piney_apples.git` followed by `git fetch --unshallow upstream`. See [GitHub's guide](https://docs.github.com/en/pull-requests/how-tos/work-with-forks/fork-a-repo).
+A commit records a checkpoint. A branch gives you a named place to make changes. For a first experiment, run `git switch -c my-experiment` before editing. Use `git diff` to review your changes. Keep game data, saves, logs and compiled binaries outside Git. Sending a pull request to Toyz is a separate step.
 
 ## How the experiment works
 
