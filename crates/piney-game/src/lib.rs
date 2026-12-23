@@ -304,7 +304,7 @@ impl App {
             Key::Fullscreen => self.show_fullscreen(),
             Key::Vsync => {
                 if let (Some(renderer), Some(w)) = (&self.renderer, &mut self.win) {
-                    w.config.present_mode = present_mode(self.screen.vsync);
+                    w.config.present_mode = present_mode(self.screen.vsync, self.deck.fifo);
                     w.surface.configure(&renderer.gpu().device, &w.config);
                 }
             }
@@ -888,7 +888,11 @@ impl App {
                     )
                 });
             }
-            let mut frame = self.mode.step(&self.pad);
+            let mut frame = if self.deck.snow {
+                self.deck.history.capture_snow(|| self.mode.step(&self.pad))
+            } else {
+                self.mode.step(&self.pad)
+            };
             self.deck.detail(&mut frame);
             if let Some(renderer) = &mut self.renderer {
                 renderer.set_looks(self.mode.looks());
@@ -953,6 +957,13 @@ impl App {
     /// to feedback effects, state saves, and the next tick. On a late tick
     /// discard the extra pose, never a simulation step.
     fn draw_window(&mut self, steps: u32, submitted: bool, regular: bool) {
+        if self.undrawn.pending()
+            && !self.deck.wait_for_field
+            && let (Some(trace), Some(renderer), Some(frame)) =
+                (&mut self.redraw_trace, &mut self.renderer, self.undrawn.latest())
+        {
+            trace.mark_draw(renderer.as_mut(), frame);
+        }
         self.deck.output = if self.undrawn.pending() {
             deck::Output::Original
         } else if steps > 0 {
@@ -960,15 +971,17 @@ impl App {
         } else {
             deck::Output::Repeat
         };
-        if self.deck.rate == Some(deck::Rate::Smooth) && steps > 0 {
+        if self.deck.rate == Some(deck::Rate::Smooth) && !self.deck.exact && steps > 0 {
             let scene = if regular && submitted { self.mode.motion_scene() } else { None };
             let continuous = steps == 1 && self.deck.missed == 0;
-            if let Some((mid, n)) = self.deck.history.advance(scene, continuous, self.undrawn.pair())
+            let camera = if self.deck.camera && scene.is_some() { self.mode.motion_camera() } else { None };
+            if let Some((mid, n, rigid, flakes)) =
+                self.deck.history.advance(scene, continuous, self.undrawn.pair(), camera)
                 && let Some(renderer) = &mut self.renderer
             {
                 renderer.set_overlay(None);
                 renderer.render(&mid);
-                self.deck.output = deck::Output::Intermediate(n);
+                self.deck.output = deck::Output::Intermediate(n, rigid, flakes);
                 return;
             }
         }
@@ -1007,9 +1020,23 @@ impl App {
         );
         tracing::info!("{named}");
         self.adapter = Some(named);
-        let (device, queue) = pollster::block_on(
-            adapter.request_device(&wgpu::DeviceDescriptor { label: Some("piney"), ..Default::default() }),
-        )
+        let timestamps = wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
+        let timed = self.redraw_trace.is_some()
+            && self.deck.direct
+            && adapter.features().contains(timestamps)
+            && std::env::var_os("PINEY_NO_TIMESTAMPS").is_none();
+        let request = |required_features| {
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                label: Some("piney"),
+                required_features,
+                ..Default::default()
+            }))
+        };
+        let (device, queue) = if timed {
+            request(timestamps).or_else(|_| request(wgpu::Features::empty()))
+        } else {
+            request(wgpu::Features::empty())
+        }
         .map_err(|e| e.to_string())?;
         let size = window.inner_size();
         let mut config = surface
@@ -1019,13 +1046,22 @@ impl App {
         if let Some(f) = caps.formats.iter().find(|f| f.has_srgb_suffix()) {
             config.format = *f;
         }
-        config.present_mode = present_mode(self.screen.vsync);
+        config.present_mode = present_mode(self.screen.vsync, self.deck.fifo);
+        tracing::info!("Direct scheduling {}, camera matching {}", self.deck.direct, self.deck.camera);
+        tracing::info!(
+            "Window presentation {:?}, original poses only override {}",
+            config.present_mode,
+            self.deck.exact
+        );
         if caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
             config.alpha_mode = wgpu::CompositeAlphaMode::Opaque;
         }
         surface.configure(&device, &config);
         let presenter = Presenter::new(&device, config.format);
         let gpu = Gpu::new(device, queue);
+        if let Some(trace) = &mut self.redraw_trace {
+            trace.set_device(&gpu);
+        }
         match &mut self.renderer {
             Some(renderer) => renderer.renew(gpu),
             None => {
@@ -1055,7 +1091,39 @@ impl App {
         }
     }
 
-    fn present(&mut self) {
+    fn redraw(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(slot) = self.deck.start(Instant::now()) else { return };
+        // Wait out the title and loading screens. Once started, keep the
+        // trace continuous even if we leave the field or open a menu.
+        if let Some(trace) = &mut self.redraw_trace
+            && (!self.deck.wait_for_field || self.mode.motion_scene().is_some())
+        {
+            self.deck.wait_for_field = false;
+            trace.start(self.frame_no);
+        }
+        self.renew_lost_device();
+        self.tick(slot);
+        self.deck.schedule(slot, self.mode.frame_rate(), self.fast_speed().is_some());
+        self.hold_pointer();
+        if !self.deck.wait_for_field
+            && let Some(trace) = &mut self.redraw_trace
+        {
+            trace.ticked();
+        }
+        self.present(slot);
+        self.presented = Instant::now();
+        if !self.deck.wait_for_field
+            && let Some(trace) = &mut self.redraw_trace
+            && trace.end(self.presented, self.frame_no, self.deck.output, self.deck.missed)
+        {
+            self.redraw_trace = None;
+        }
+        if self.exit {
+            event_loop.exit();
+        }
+    }
+
+    fn present(&mut self, slot: Instant) {
         let speed = self.fast_speed();
         let (Some(renderer), Some(w)) = (&self.renderer, &mut self.win) else { return };
         let frame = match w.surface.get_current_texture() {
@@ -1066,7 +1134,9 @@ impl App {
             }
             _ => return,
         };
-        if let Some(trace) = &mut self.redraw_trace {
+        if !self.deck.wait_for_field
+            && let Some(trace) = &mut self.redraw_trace
+        {
             trace.acquired();
         }
         let view = frame.texture.create_view(&Default::default());
@@ -1094,7 +1164,19 @@ impl App {
         let commands =
             w.presenter.present(renderer.as_ref(), &view, w.config.width, w.config.height, crtc, overlay.as_ref());
         renderer.gpu().queue.submit([commands]);
-        w.window.pre_present_notify();
+        let ready = Instant::now();
+        let delay = self.deck.handoff_delay(slot, ready, speed.is_some());
+        if !delay.is_zero() {
+            std::thread::sleep(delay);
+        }
+        if !self.deck.wait_for_field
+            && let Some(trace) = &mut self.redraw_trace
+        {
+            trace.handoff(ready, !delay.is_zero());
+        }
+        if !self.deck.direct {
+            w.window.pre_present_notify();
+        }
         renderer.gpu().queue.present(frame);
     }
 }
@@ -1232,29 +1314,7 @@ impl ApplicationHandler for App {
                 MouseScrollDelta::LineDelta(_, y) => y,
                 MouseScrollDelta::PixelDelta(p) => (p.y / 40.0) as f32,
             }),
-            WindowEvent::RedrawRequested => {
-                let Some(slot) = self.deck.start(Instant::now()) else { return };
-                if let Some(trace) = &mut self.redraw_trace {
-                    trace.start(self.frame_no);
-                }
-                self.renew_lost_device();
-                self.tick(slot);
-                self.deck.schedule(slot, self.mode.frame_rate(), self.fast_speed().is_some());
-                self.hold_pointer();
-                if let Some(trace) = &mut self.redraw_trace {
-                    trace.ticked();
-                }
-                self.present();
-                self.presented = Instant::now();
-                if let Some(trace) = &mut self.redraw_trace
-                    && trace.end(self.presented, self.frame_no, self.deck.output, self.deck.missed)
-                {
-                    self.redraw_trace = None;
-                }
-                if self.exit {
-                    event_loop.exit();
-                }
-            }
+            WindowEvent::RedrawRequested if !self.deck.direct => self.redraw(event_loop),
             _ => {}
         }
     }
@@ -1271,6 +1331,16 @@ impl ApplicationHandler for App {
 
     /// The next picture: at once, or with `fps_cap` when its time comes.
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.deck.direct && self.win.is_some() {
+            // The deadline itself starts a draw. There is no second wait for
+            // RedrawRequested or a Wayland frame callback. FIFO still limits
+            // the surface queue. The clock never spins ahead of a deadline.
+            self.redraw(event_loop);
+            if let Some(next) = self.deck.next {
+                event_loop.set_control_flow(ControlFlow::WaitUntil(next));
+            }
+            return;
+        }
         if let Some(next) = self.deck.next {
             let now = Instant::now();
             if now < next {
@@ -1313,10 +1383,16 @@ fn process_memory() -> Option<String> {
     ))
 }
 
-/// The surface's present mode: the display's refresh waited for, or not
-/// (the driver's choice of each).
-fn present_mode(vsync: bool) -> wgpu::PresentMode {
-    if vsync { wgpu::PresentMode::AutoVsync } else { wgpu::PresentMode::AutoNoVsync }
+/// Use strict FIFO for the opt-in Deck test, including after a reconfigure.
+/// Otherwise keep the driver's usual choice for the saved setting.
+fn present_mode(vsync: bool, fifo: bool) -> wgpu::PresentMode {
+    if fifo {
+        wgpu::PresentMode::Fifo
+    } else if vsync {
+        wgpu::PresentMode::AutoVsync
+    } else {
+        wgpu::PresentMode::AutoNoVsync
+    }
 }
 
 /// A pad as a pad log line carries it for [`padlog::read`]: `bytes LX LY
@@ -1810,6 +1886,13 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
                 };
             }
             "--deck-original-detail" => deck.original_detail = true,
+            "--deck-fifo" => deck.fifo = true,
+            "--deck-direct" => deck.direct = true,
+            "--deck-paced" => deck.paced = true,
+            "--deck-camera" => deck.camera = true,
+            "--deck-snow" => deck.snow = true,
+            "--deck-exact" => deck.exact = true,
+            "--trace-field" => deck.wait_for_field = true,
             "--town-bench" | "--probe-check" => {
                 let Some(out) = args.next() else {
                     tracing::error!("{a} needs a new output directory");
@@ -1890,6 +1973,13 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
                 );
                 println!("--deck-rate 30|60: pace the window at native or smooth cadence, overriding the FPS cap");
                 println!("--deck-original-detail: let Modern honor the original model choices in play");
+                println!("--deck-paced: align the handoff after GPU submission with --deck-direct --deck-fifo");
+                println!("--deck-direct: use the Deck deadline directly with --deck-rate");
+                println!("--deck-snow: render supported field flakes between eligible game poses");
+                println!("--deck-camera: match rigid scenery in world space at 60");
+                println!("--deck-fifo: request strict FIFO presentation for this session");
+                println!("--deck-exact: keep the presentation cadence but skip intermediate poses");
+                println!("--trace-field: wait until the first playable area to start PINEY_REDRAW_CSV");
                 println!("--probe-check NEW_DIR: check the timers with a synthetic frame, no disc needed");
                 println!("--every N: with --shot, a picture every N frames too (OUT-FRAME.png)");
                 println!(
@@ -2480,6 +2570,14 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
     let (tuning, mouse_camera) = (settings::tuning::tuning(&run), settings::tuning::mouse(&run));
     let fast = fast::FastForward::new(fast::Config::of(&run));
     let state_controls = states::Controls::new(states::Config::of(&run));
+    if deck.paced && !(deck.direct && deck.fifo && deck.rate == Some(deck::Rate::Smooth)) {
+        tracing::error!("--deck-paced requires --deck-direct --deck-fifo --deck-rate 60");
+        return ExitCode::from(2);
+    }
+    if deck.direct && deck.rate.is_none() {
+        tracing::error!("--deck-direct requires --deck-rate");
+        return ExitCode::from(2);
+    }
     let mut app = App {
         mode,
         display_offset: (0, 0),

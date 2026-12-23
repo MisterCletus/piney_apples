@@ -1,70 +1,101 @@
-PINEY DECK    /    PREVIEW 1
-Unofficial Steam Deck build of Toyz's Piney Apples
-US .hack//Infection • Requires your existing built game
+Piney Deck Field  /  US .hack//Infection
+Unofficial Steam Deck experiment based on Toyz's Piney Apples
+Use your own installed game data.
 
-FIRST RUN
+FIRST RUN FROM A SOURCE CHECKOUT
 
-1. Close Piney Apples. Extract PineyDeckPreview beside piney-apples-data.
-   When you open that parent folder, you should see both folders.
-   The old PineyDeck test kit can stay where it is.
+1. Follow the build and install instructions in DECK.md in the project
+   root. All shortcuts in this folder use the same lib/piney-game binary.
 
-2. Open PineyDeckPreview. Right-click empty space and choose Open Terminal
-   Here. Run the following line. The two characters ./ mean "in this folder".
+2. Close any other Piney session. Open the deck folder in Dolphin, then
+   right-click empty space and choose Open Terminal Here. If your game
+   data is next to the deck folder, run
 
-       ./Try60.sh
+       ./PlayPaced.sh
 
-   If it says Permission denied, run this once and try again.
+   If your data is elsewhere, set its location for this terminal first.
+   Replace the example path with the folder holding infection.disc and
+   chunks.pak. You can drag that folder into Konsole to get its path.
 
-       chmod +x ./*.sh lib/*.sh lib/piney-game
+       export PINEY_GAME_DIR="/path/to/piney-apples-data/game"
+       ./PlayPaced.sh
 
-3. You should appear in Mac Anu. Walk toward the bridge, turn the camera,
-   and zoom in and out for about 30 seconds. Tilt the right stick forward
-   and back or use I and K. R3 fast-forward is disabled for these tests.
-   Quit normally with Escape so the report can be written.
+3. Load your save normally. Play30, Play60, PlayPaced and PlaySnow use the
+   same writable Preview card. Close one game before starting another.
+   Keep your Steam Input gamepad layout. To use Gaming Mode, add the
+   script as a non-Steam game and leave Proton off. For a custom folder,
+   set launch options to PINEY_GAME_DIR="/your/path/game" %command%
 
-4. Run ./Try30.sh and repeat the same route. Both runs start fresh and
-   use no memory card. Keep display and power settings the same. The
-   results folder has one timestamped folder per test. Send summary.txt
-   and redraw.csv from each test if you want them compared. No game
-   files or local.log are needed. No data is uploaded automatically.
+COMPARISONS
 
-For Steam Input, add Try60.sh and Try30.sh as non-Steam games with a
-gamepad layout and leave Proton off. A 60 Hz display setting works well
-for comparing the two modes. Leave Steam's frame limiter off for the test.
+TryPaced.sh starts at Mac Anu with 3x Modern and the original district
+detail. TryPaced2x.sh uses 2x. TryCamera.sh omits the paced handoff.
+Compare the same bridge and NPC camera sweep with a 60 Hz display and
+the Steam limiter off. Use the right stick or I and K to zoom. Escape
+exits. For original poses at 3x, run ./TryPaced.sh 3 exact.
 
-REGULAR PLAY
+Try30.sh and Try60.sh keep the Preview 1 comparison. Play30.sh and
+Play60.sh are their regular play versions. These four shortcuts take
+scale and detail, for example ./Try60.sh 3 full. Compare.sh runs the
+offscreen renderer benchmark. Check.sh runs a graphics check.
 
-Play60.sh starts at the game's normal beginning with smoothing on.
-Play30.sh starts the same game with original field motion and pacing.
-Both use the same separate card, start with rewind off and retain R3
-fast-forward. The card starts empty. No existing save is imported.
+OPTIONAL SNOW TEST
 
-The preview stores its data under the desktop's data directory, usually
-~/.local/share/piney-deck-preview/. The game card is in memcard/slot1.
-Keep this folder if you remove the preview. You can go back to the
-original launcher at any time. Progress is separate between the two.
+PlaySnow.sh loads your Preview save. It enables snow smoothing
+with the same pacing and graphics settings. The first time it finds an
+existing Preview card, it makes a one-time backup. Later saves go to the
+live Preview card. The backup is not a rolling copy.
 
-WHAT TO LOOK FOR
+Use a snowy field you know. Stand still for a moment, turn the camera,
+then run. Look at the flakes against a dark wall or tree. Compare with
+PlayPaced.sh if you like. For fresh starts without a memory card use
+TryPaced.sh and TrySnow.sh. These trials disable story events and R3
+fast-forward. A snowy field is not guaranteed at a random destination.
 
-The field still advances about 30 times per second. The 60 mode aims to
-draw another 3D pose between updates. Watch buildings while turning
-and moving characters. The HUD, effects and shadows may move in steps.
-A hitch, camera cut or ambiguous model match can cause a skipped midpoint.
-The smoother poses can add about one display interval of visual delay.
-The summary counts app submissions. Actual display timing can differ.
+Snow smoothing is experimental. It does not change weather speed, the
+number of flakes, encounter logic, saves or combat speed. Newly visible,
+respawned or uncertain flakes can still move in steps. Other effects keep
+their original updates. Use PlayPaced.sh for the previous look.
 
-OTHER OPTIONS
+OPTIONAL IMPORT FROM AN EXTERNAL CARD
 
-The default is 3x with Modern and the original district detail. For a
-lighter run, use ./Try60.sh 2. To try Modern's full models at 3x, use
-./Try60.sh 3 full. The Play shortcuts accept the same arguments.
+Only use PlayFromCard.sh if the save is still on another card. This opens
+a different profile. In Desktop Mode, launch it and choose a compatible
+PS2 card image or dhdataNN slot file. A .mcd file must contain a supported
+PS2 card image. The extension alone does not guarantee compatibility.
+A PCSX2 .ps2 image, folder card or exported save folder can also work.
+For a folder, open a terminal in the deck folder, type ./PlayFromCard.sh
+followed by a space, drag the source folder into Konsole and press Enter.
 
-Check.sh does a small driver test without game data. Compare.sh repeats
-the earlier offscreen renderer benchmark. Use Try60.sh to measure live
-interpolation. If the folder is elsewhere, set the path to the directory
-containing infection.disc and chunks.pak when starting a shortcut.
+On success the game starts with a separate imported copy. Launch
+PlayFromCard.sh again with no arguments to continue that copy. It will
+never re-import over progress or write into the original card. Select an
+Infection save for this US volume 1 build. PlayPaced and PlaySnow continue
+using your Preview card. Never drop an image directly into slot1.
 
-    PINEY_GAME_DIR="/path/to/piney-apples-data/game" ./Try60.sh
+DEFAULT FOLDERS ON THE DECK
 
-If anything fails, check the most recent local.log under results. It may
-include paths or device information. Keep it private unless reviewed.
+Preview card     ~/.local/share/piney-deck-preview/memcard/slot1/
+First backup     ~/.local/share/piney-deck-preview/before-snow/slot1/
+External copy    ~/.local/share/piney-deck-import/memcard/slot1/
+
+A custom XDG_DATA_HOME replaces ~/.local/share. Use Ctrl+H in Dolphin to
+show hidden folders. Keep these folders if removing the kit.
+
+NOTES AND DIAGNOSTICS
+
+../FIELD-NOTES.md contains the test results, snow code locations and backlog.
+The results folder holds timing tables and summaries. Keep private/
+and all local.log files on the Deck. Preview 1 shortcuts put their logs
+under results/. Data stays local. Exit normally so reports are saved.
+Capture lasts up to three minutes. PlayPaced, PlaySnow and PlayFromCard
+begin recording in the first eligible play area.
+The Snow summary counts actual flake midpoints during that recording.
+
+If execution is denied, run this once inside the deck folder.
+
+    chmod +x ./*.sh lib/*.sh lib/piney-game
+
+GPU timestamp collection can be disabled with PINEY_NO_TIMESTAMPS=1
+before a launch command. The graphics check cannot verify the frame rate
+during gameplay.

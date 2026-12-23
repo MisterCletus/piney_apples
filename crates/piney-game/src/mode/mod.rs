@@ -292,6 +292,11 @@ pub trait Mode {
         Vec::new()
     }
 
+    /// The exact field projection, when available to the optional Deck renderer.
+    fn motion_camera(&self) -> Option<glam::Mat4> {
+        None
+    }
+
     /// An uninterrupted field scene eligible for render-only extra poses.
     fn motion_scene(&self) -> Option<crate::deck::Scene> {
         None

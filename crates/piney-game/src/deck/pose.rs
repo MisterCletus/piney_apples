@@ -79,7 +79,86 @@ fn nearest<'a>(target: &ModelDraw, frame: &'a Frame) -> Option<(usize, &'a Model
     result
 }
 
-pub(super) fn midpoint(old: &Frame, new: &Frame) -> Option<(Frame, usize)> {
+/// Compare model placements after undoing the two real field cameras.
+/// A town object can stay still while its projected origin moves very far
+/// (especially for geometry spanning the eye plane). Do not guess a previous
+/// placement for newly visible geometry, characters or morph targets.
+struct Scenery {
+    old: Vec<(usize, glam::DMat4)>,
+    inverse: glam::DMat4,
+}
+
+fn rigid(m: &ModelDraw) -> bool {
+    m.nodes.is_empty() && m.morph.is_empty() && m.lights.is_none()
+}
+
+fn world(inv: glam::DMat4, m: &ModelDraw) -> glam::DMat4 {
+    inv * glam::Mat4::from_cols_array_2d(&m.to_screen).as_dmat4()
+}
+
+impl Scenery {
+    fn new(frame: &Frame, cameras: (glam::Mat4, glam::Mat4)) -> Option<Self> {
+        let (a, b) = (cameras.0.as_dmat4(), cameras.1.as_dmat4());
+        if a == b || !a.is_finite() || !b.is_finite() || a.determinant() == 0.0 || b.determinant() == 0.0 {
+            return None;
+        }
+        let (ia, ib) = (a.inverse(), b.inverse());
+        // The field projection's W row gives the view direction. The
+        // inverse's Z column is the homogeneous eye. Reject abrupt cuts.
+        let direction = |m: glam::DMat4| m.row(3).truncate().normalize_or_zero();
+        let eye = |m: glam::DMat4| m.z_axis.truncate() / m.z_axis.w;
+        let travel = eye(ia).distance(eye(ib));
+        if !travel.is_finite() || travel > 350.0 || direction(a).dot(direction(b)) < 0.98 {
+            return None;
+        }
+        let old = frame
+            .cmds
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| match c {
+                Cmd::Model(m) if rigid(m) => Some((i, world(ia, m))),
+                _ => None,
+            })
+            .collect();
+        Some(Self { old, inverse: ib })
+    }
+
+    fn previous<'a>(&self, target: &ModelDraw, frame: &'a Frame) -> Option<&'a ModelDraw> {
+        if !rigid(target) {
+            return None;
+        }
+        let w = world(self.inverse, target);
+        if !w.is_finite() {
+            return None;
+        }
+        let mut result = None;
+        for (idx, last) in &self.old {
+            let Cmd::Model(m) = &frame.cmds[*idx] else { continue };
+            if m.model != target.model || !compatible(m, target) {
+                continue;
+            }
+            // Tolerate f32 projection roundoff but reject moving instances.
+            if w.w_axis.abs_diff_eq(last.w_axis, 0.125)
+                && w.x_axis.abs_diff_eq(last.x_axis, 0.0005)
+                && w.y_axis.abs_diff_eq(last.y_axis, 0.0005)
+                && w.z_axis.abs_diff_eq(last.z_axis, 0.0005)
+            {
+                if result.is_some() {
+                    return None;
+                }
+                result = Some(m.as_ref());
+            }
+        }
+        result
+    }
+}
+
+pub(super) fn midpoint_with_snow(
+    old: &Frame,
+    new: &Frame,
+    cameras: Option<(glam::Mat4, glam::Mat4)>,
+    snow: &super::snow::Frames,
+) -> Option<(Frame, usize, usize, usize)> {
     if old.field_mode
         || new.field_mode
         || (old.width, old.height) != (new.width, new.height)
@@ -88,6 +167,8 @@ pub(super) fn midpoint(old: &Frame, new: &Frame) -> Option<(Frame, usize)> {
     {
         return None;
     }
+    let scenery = cameras.and_then(|c| Scenery::new(old, c));
+    let mut locked = 0;
     let mut mid = new.clone();
     let mut changed = 0;
     let mut total = 0;
@@ -95,10 +176,16 @@ pub(super) fn midpoint(old: &Frame, new: &Frame) -> Option<(Frame, usize)> {
     for (idx, cmd) in mid.cmds.iter_mut().enumerate() {
         let Cmd::Model(m) = cmd else { continue };
         total += 1;
-        let Some((_, last)) = nearest(m, old) else { continue };
-        if nearest(last, new).is_none_or(|(i, _)| i != idx) {
-            continue;
-        }
+        let placed = scenery.as_ref().and_then(|s| s.previous(m, old));
+        let last = if let Some(last) = placed {
+            last
+        } else {
+            let Some((_, last)) = nearest(m, old) else { continue };
+            if nearest(last, new).is_none_or(|(i, _)| i != idx) {
+                continue;
+            }
+            last
+        };
         if m.to_screen == last.to_screen && m.nodes == last.nodes {
             matched += 1;
             continue;
@@ -112,15 +199,23 @@ pub(super) fn midpoint(old: &Frame, new: &Frame) -> Option<(Frame, usize)> {
         m.nodes = nodes;
         matched += 1;
         changed += 1;
+        locked += usize::from(placed.is_some());
     }
-    // Most of a changed shot has no correspondence. HUD primitives,
-    // particles, shadow packets and all texture commands keep their tick.
-    (changed > 0 && matched * 2 >= total).then_some((mid, changed))
+    // The scene still has to match. Weather can move while the player and
+    // camera stand still. Never change HUD, shadows or unrelated effects.
+    if total == 0 || matched * 2 < total {
+        return None;
+    }
+    let flakes = snow.apply(&mut mid);
+    (changed > 0 || flakes > 0).then_some((mid, changed, locked, flakes))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn midpoint(a: &Frame, b: &Frame, c: Option<(glam::Mat4, glam::Mat4)>) -> Option<(Frame, usize, usize)> {
+        midpoint_with_snow(a, b, c, &Default::default()).map(|(f, n, r, _)| (f, n, r))
+    }
     use piney_render::{Blend, DrawState, Filter, TexFunc, TexParams};
     fn tx(x: f32) -> Mat4 {
         glam::Mat4::from_translation(glam::Vec3::new(x, 0.0, 0.0)).to_cols_array_2d()
@@ -153,7 +248,7 @@ mod tests {
     fn projection_and_bones_move_halfway_without_mutating_either_game_frame() {
         let a = scene(vec![draw(1, 10.0)]);
         let b = scene(vec![draw(1, 18.0)]);
-        let (out, n) = midpoint(&a, &b).unwrap();
+        let (out, n, _) = midpoint(&a, &b, None).unwrap();
         assert_eq!(n, 1);
         assert_eq!(out, scene(vec![draw(1, 14.0)]));
         assert_eq!(a, scene(vec![draw(1, 10.0)]));
@@ -163,7 +258,7 @@ mod tests {
     fn draw_order_is_not_identity() {
         let a = scene(vec![draw(1, 30.0), draw(1, 100.0)]);
         let b = scene(vec![draw(1, 90.0), draw(1, 42.0)]);
-        assert_eq!(midpoint(&a, &b).unwrap().0, scene(vec![draw(1, 95.0), draw(1, 36.0)]));
+        assert_eq!(midpoint(&a, &b, None).unwrap().0, scene(vec![draw(1, 95.0), draw(1, 36.0)]));
     }
     #[test]
     fn cuts_ambiguous_models_and_movies_fall_back() {
@@ -175,7 +270,7 @@ mod tests {
             scene(vec![draw(1, 2.0), draw(1, -2.0)]),
             Frame { field_mode: true, ..scene(vec![draw(1, 2.0)]) },
         ] {
-            assert!(midpoint(&a, &b).is_none());
+            assert!(midpoint(&a, &b, None).is_none());
         }
         let mut bad = tx(2.0);
         bad[0][0] = f32::NAN;
@@ -183,6 +278,29 @@ mod tests {
         let turn = glam::Mat4::from_rotation_y(std::f32::consts::PI).to_cols_array_2d();
         assert!(between(&tx(0.0), &turn).is_none());
     }
+    #[test]
+    fn camera_identifies_static_geometry_beyond_the_screen_radius() {
+        use glam::{Mat4 as M, Vec3};
+        let a = piney_world::draw::screen(&piney_world::camera::VIEW_SCREEN);
+        let b = a * M::from_translation(Vec3::new(50.0, 0.0, 0.0));
+        let building = |view: M, x: f32| {
+            let mut cmd = draw(2, 0.0);
+            let Cmd::Model(m) = &mut cmd else { unreachable!() };
+            m.nodes.clear();
+            m.to_screen = (view * M::from_translation(Vec3::new(x, 0.0, 150.0))).to_cols_array_2d();
+            scene(vec![cmd])
+        };
+        let old = building(a, 0.0);
+        let new = building(b, 0.0);
+        assert!(midpoint(&old, &new, None).is_none());
+        let (_, changed, rigid) = midpoint(&old, &new, Some((a, b))).unwrap();
+        assert_eq!((changed, rigid), (1, 1));
+        assert!(midpoint(&old, &building(b, 20.0), Some((a, b))).is_none());
+        assert!(Scenery::new(&old, (a, M::ZERO)).is_none());
+        assert!(Scenery::new(&old, (a, a * M::from_rotation_y(1.0))).is_none());
+        assert!(Scenery::new(&old, (a, a * M::from_translation(Vec3::X * 1000.0))).is_none());
+    }
+
     #[test]
     fn original_detail_only_changes_the_model_hint() {
         let mut a = scene(vec![draw(2, 0.0)]);
@@ -204,7 +322,7 @@ mod tests {
         for tick in 0..30 {
             let source = scene(vec![draw(1, tick as f32 * 2.0)]);
             queue.stepped(source.clone(), None, |_, _| unreachable!());
-            if let Some((mid, count)) = h.advance(key, true, queue.pair()) {
+            if let Some((mid, count, _, _)) = h.advance(key, true, queue.pair(), None) {
                 assert_eq!(count, 1);
                 assert_eq!(mid, scene(vec![draw(1, tick as f32 * 2.0 - 1.0)]));
                 poses.push(mid);
@@ -220,9 +338,9 @@ mod tests {
             assert_eq!(*pose, scene(vec![draw(1, i as f32)]));
         }
         queue.stepped(scene(vec![draw(1, 62.0)]), None, |_, _| unreachable!());
-        assert!(h.advance(Some([1; 6]), true, queue.pair()).is_none());
-        assert!(h.advance(Some([1; 6]), false, queue.pair()).is_none());
-        assert!(h.advance(None, true, queue.pair()).is_none());
+        assert!(h.advance(Some([1; 6]), true, queue.pair(), None).is_none());
+        assert!(h.advance(Some([1; 6]), false, queue.pair(), None).is_none());
+        assert!(h.advance(None, true, queue.pair(), None).is_none());
     }
     #[test]
     fn fast_forward_is_opt_in_by_keyboard_in_the_trial_profile() {

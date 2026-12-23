@@ -784,6 +784,11 @@ impl Mode for Session {
         out
     }
 
+    fn motion_camera(&self) -> Option<glam::Mat4> {
+        let Stage::Area(a) = &self.stage else { return None };
+        Some(piney_world::draw::screen(&a.world().camera().world_screen))
+    }
+
     fn motion_scene(&self) -> Option<crate::deck::Scene> {
         let Stage::Area(a) = &self.stage else { return None };
         if !self.stage_playing()

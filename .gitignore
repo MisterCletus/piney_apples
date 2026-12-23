@@ -13,6 +13,9 @@ __pycache__/
 
 # Local Deck preview binaries, staging output and timing files.
 /deck/results/
+/deck/private/
+/deck/lib/piney-snow
+/deck/lib/piney-snow.*
 /deck/lib/piney-game
 /deck/lib/piney-game.*
 /deck/licenses/

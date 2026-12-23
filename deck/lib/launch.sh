@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# All Deck shortcuts use this one entry point. No network or installation.
+# Preview 1 shortcuts, graphics check and benchmark. See field.sh for Paced and Snow.
 set -euo pipefail
 umask 077
 mode=$1
@@ -35,7 +35,7 @@ case "$detail" in
 esac
 [[ -x "$bin" ]] || fail "The Linux program needs execute permission. See START-HERE.txt."
 if [[ "$mode" != check && ( ! -r "$game/infection.disc" || ! -r "$game/chunks.pak" ) ]]; then
-    fail "Can't find Infection. Put PineyDeckPreview beside piney-apples-data, where the original launcher lives. You can also set PINEY_GAME_DIR to the folder with infection.disc and chunks.pak."
+    fail "Can't find Infection. Set PINEY_GAME_DIR to the folder with infection.disc and chunks.pak."
 fi
 mkdir -p "$root/results"
 run=$(mktemp -d "$root/results/$(date +%Y%m%d-%H%M%S)-$mode$rate-${scale}x-XXXXXX")

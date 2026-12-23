@@ -91,6 +91,18 @@ impl EffSprites {
         if let Some(c) = s.colour {
             e.color = c;
         }
-        e.render(assets, layers, s.layer, s.pattern, cam);
+        if crate::deck::snow::watching(s) {
+            // Mirror Eff::render's packet and sorting exactly. A culled flake
+            // still consumes its place in the source batch.
+            let packet = e
+                .packet(assets, s.pattern, cam)
+                .and_then(|p| p.gs.map(|g| (f32::from_bits(p.key), g.prim(&assets.files[e.file].stem))));
+            crate::deck::snow::remember(s, packet.as_ref().map(|(_, prim)| prim));
+            if let Some((key, prim)) = packet {
+                layers.sorted(s.layer, key, piney_render::Cmd::Prim(prim));
+            }
+        } else {
+            e.render(assets, layers, s.layer, s.pattern, cam);
+        }
     }
 }
