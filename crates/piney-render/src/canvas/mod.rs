@@ -30,6 +30,7 @@ struct Target {
 /// The frame buffer, the Z buffer, and everything drawn from but geometry.
 pub struct Canvas {
     gpu: Gpu,
+    next_timestamps: Option<(wgpu::QuerySet, u32)>,
     pub assets: Assets,
     textures: Textures,
     target: Target,
@@ -52,6 +53,7 @@ impl Canvas {
     pub fn new(gpu: Gpu, assets: Assets) -> Canvas {
         let target = make_target(&gpu.device, crate::SCREEN_WIDTH.into(), crate::SCREEN_HEIGHT.into());
         Canvas {
+            next_timestamps: None,
             textures: Textures::new(&gpu),
             target,
             copies: Vec::new(),
@@ -132,6 +134,13 @@ impl Canvas {
         steps
     }
 
+    /// Mark just the next draw's commands, excluding the queue's earlier uploads
+    /// and the window's later presentation. The caller supplies a timestamp
+    /// query pair on a device with TIMESTAMP_QUERY_INSIDE_ENCODERS.
+    pub fn timestamp_next_draw(&mut self, queries: &wgpu::QuerySet, first: u32) {
+        self.next_timestamps = Some((queries.clone(), first));
+    }
+
     /// Draw `frame`'s `steps`, `shape` setting each draw's pipeline and
     /// vertices and drawing them. The draws between two frame-buffer copies
     /// or shadow packets are one render pass; the first clears, the rest keep
@@ -144,6 +153,10 @@ impl Canvas {
     ) {
         let (width, height, k) = (self.target.width, self.target.height, self.scale);
         let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
+        let timestamps = self.next_timestamps.take();
+        if let Some((queries, first)) = &timestamps {
+            encoder.write_timestamp(queries, *first);
+        }
         // The last frame's picture, taken before this frame clears it.
         if frame.reads_previous() {
             let previous = self.textures.previous(&self.gpu, (width, height));
@@ -185,6 +198,9 @@ impl Canvas {
         // A frame of nothing is its clear colour.
         if clear.is_some() {
             self.pass(&mut encoder, clear);
+        }
+        if let Some((queries, first)) = &timestamps {
+            encoder.write_timestamp(queries, first + 1);
         }
         self.gpu.queue.submit([encoder.finish()]);
     }

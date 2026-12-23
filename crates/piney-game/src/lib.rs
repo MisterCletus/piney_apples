@@ -15,6 +15,7 @@ mod render;
 mod session;
 pub mod settings;
 mod sound;
+mod town_bench;
 
 use crate::extra::{catch_up, console, dvd, fast, fullscreen, logging, padlog, quit, rewind, states, webp};
 use crate::mode::{area, desktop, launcher, loose, start, world};
@@ -113,6 +114,7 @@ struct App {
     window_size: (u32, u32),
     /// When the last picture was shown, for the cap.
     presented: Instant,
+    redraw_trace: Option<town_bench::live::Trace>,
     /// Held until the window's device exists.
     assets: Option<Assets>,
     renderer: Option<Box<dyn Renderer>>,
@@ -1022,6 +1024,9 @@ impl App {
             }
             _ => return,
         };
+        if let Some(trace) = &mut self.redraw_trace {
+            trace.acquired();
+        }
         let view = frame.texture.create_view(&Default::default());
         let overlay = self.console.overlay(w.config.width, w.config.height);
         // SetDisplayOffset's DX / DY: 5 video clocks a pixel at 512 wide
@@ -1184,11 +1189,22 @@ impl ApplicationHandler for App {
                 MouseScrollDelta::PixelDelta(p) => (p.y / 40.0) as f32,
             }),
             WindowEvent::RedrawRequested => {
+                if let Some(trace) = &mut self.redraw_trace {
+                    trace.start(self.frame_no);
+                }
                 self.renew_lost_device();
                 self.tick();
                 self.hold_pointer();
+                if let Some(trace) = &mut self.redraw_trace {
+                    trace.ticked();
+                }
                 self.present();
                 self.presented = Instant::now();
+                if let Some(trace) = &mut self.redraw_trace
+                    && trace.end(self.presented, self.frame_no)
+                {
+                    self.redraw_trace = None;
+                }
                 if self.exit {
                     event_loop.exit();
                 }
@@ -1683,6 +1699,7 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
     let mut card_given = false;
     let mut mode_name = String::from("game");
     let mut shot: Option<String> = None;
+    let mut town_bench = None;
     let mut frames = 60u32;
     let mut presses = String::new();
     let mut mail: Vec<usize> = Vec::new();
@@ -1723,6 +1740,13 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
             None => {}
         }
         match a.as_str() {
+            "--town-bench" | "--probe-check" => {
+                let Some(out) = args.next() else {
+                    tracing::error!("{a} needs a new output directory");
+                    return ExitCode::from(2);
+                };
+                town_bench = Some((PathBuf::from(out), a == "--probe-check"));
+            }
             "--iso" => {
                 iso = args.next().map(PathBuf::from).unwrap_or(iso);
                 iso_given = true;
@@ -1791,6 +1815,10 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
                 println!(
                     "--pad-log FILE: every frame's pad into FILE, the card as it was into FILE.card; --replay FILE: those pads again from a copy of that card (FILE.card-replay), then the live pad"
                 );
+                println!(
+                    "--game DIR --town-bench NEW_DIR [--render-scale N]: compare the renderers in Infection's Mac Anu without a memory card"
+                );
+                println!("--probe-check NEW_DIR: check the timers with a synthetic frame, no disc needed");
                 println!("--every N: with --shot, a picture every N frames too (OUT-FRAME.png)");
                 println!(
                     "--states DIR: with --replay, the pad log's state_save and state_load lines keep the slots as files in DIR (as the window keeps them in the home's states folder); without it, for the run"
@@ -1819,6 +1847,21 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
                 return ExitCode::from(2);
             }
         }
+    }
+    if let Some((out, check)) = &town_bench {
+        let scale = over.display().render_scale;
+        if *check {
+            return town_bench::check(out, scale);
+        }
+        if game.is_none() || import_card.is_some() || replay.is_some() || iso_given {
+            tracing::error!("--town-bench needs --game DIR and runs without imports, ISO or replay");
+            return ExitCode::from(2);
+        }
+        card = None;
+        card_given = true;
+        scripts = false;
+        mode_name = "world:0".into();
+        volume_arg = Some(piney_data::volume::Volume::Inf);
     }
     // A build of the discs (piney-build): which disc, or the launcher.
     let mut launch: Option<(PathBuf, launcher::Discs)> = None;
@@ -1997,7 +2040,7 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
     let mut assets = Assets::new(archive.clone());
     // A window keeps the settings across the parts; a headless run leaves
     // the file alone and takes the defaults, under the flags.
-    let windowed = !(shot.is_some() || shot_bare || webp_out.is_some());
+    let windowed = !(town_bench.is_some() || shot.is_some() || shot_bare || webp_out.is_some());
     let settings_path = windowed.then(settings::path).flatten();
     let file = settings_path.as_deref().and_then(settings::Settings::load);
     let run = file.unwrap_or_default().with(&over);
@@ -2044,6 +2087,9 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
         }
     };
 
+    if let Some((out, _)) = town_bench {
+        return town_bench::measure(&out, mode.as_mut(), &archive, display.render_scale, false);
+    }
     // A shot named `.webp` is the recording; `--webp` or a bare `--shot`
     // alone still runs headless, with no PNG.
     if shot.as_deref().is_some_and(|s| s.to_ascii_lowercase().ends_with(".webp")) {
@@ -2372,6 +2418,7 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
         settings_path,
         window_size: display.window,
         presented: Instant::now(),
+        redraw_trace: town_bench::live::Trace::requested(),
         assets: Some(assets),
         renderer: None,
         adapter: None,
