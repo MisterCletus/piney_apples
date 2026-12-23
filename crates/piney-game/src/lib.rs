@@ -8,6 +8,7 @@
 //! `dungeon:N`, `story:N`, `test-card[:FILE]`, `loose:PATH`.
 #![forbid(unsafe_code)]
 
+mod deck;
 mod extra;
 mod host;
 mod mode;
@@ -114,6 +115,7 @@ struct App {
     window_size: (u32, u32),
     /// When the last picture was shown, for the cap.
     presented: Instant,
+    deck: deck::Clock,
     redraw_trace: Option<town_bench::live::Trace>,
     /// Held until the window's device exists.
     assets: Option<Assets>,
@@ -777,8 +779,7 @@ impl App {
 
     /// Run the game frames that are due (more of them while fast-forward
     /// is on), and draw the newest.
-    fn tick(&mut self) {
-        let now = Instant::now();
+    fn tick(&mut self, now: Instant) {
         let elapsed = now - self.last;
         self.last = now;
         let rate = f64::from(self.mode.frame_rate().max(1));
@@ -882,7 +883,8 @@ impl App {
                     )
                 });
             }
-            let frame = self.mode.step(&self.pad);
+            let mut frame = self.mode.step(&self.pad);
+            self.deck.detail(&mut frame);
             if let Some(renderer) = &mut self.renderer {
                 renderer.set_looks(self.mode.looks());
             }
@@ -1086,6 +1088,7 @@ impl ApplicationHandler for App {
             }
         }
         self.last = Instant::now();
+        self.deck.next = None;
         window.request_redraw();
     }
 
@@ -1189,11 +1192,13 @@ impl ApplicationHandler for App {
                 MouseScrollDelta::PixelDelta(p) => (p.y / 40.0) as f32,
             }),
             WindowEvent::RedrawRequested => {
+                let Some(slot) = self.deck.start(Instant::now()) else { return };
                 if let Some(trace) = &mut self.redraw_trace {
                     trace.start(self.frame_no);
                 }
                 self.renew_lost_device();
-                self.tick();
+                self.tick(slot);
+                self.deck.schedule(slot, self.mode.frame_rate(), self.fast_speed().is_some());
                 self.hold_pointer();
                 if let Some(trace) = &mut self.redraw_trace {
                     trace.ticked();
@@ -1225,6 +1230,18 @@ impl ApplicationHandler for App {
 
     /// The next picture: at once, or with `fps_cap` when its time comes.
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(next) = self.deck.next {
+            let now = Instant::now();
+            if now < next {
+                event_loop.set_control_flow(ControlFlow::WaitUntil(next));
+            } else if let Some(w) = &self.win {
+                // A desktop compositor can coalesce requests. Sleep while
+                // waiting for a callback instead of polling for it.
+                event_loop.set_control_flow(ControlFlow::WaitUntil(now + deck::SLOT));
+                w.window.request_redraw();
+            }
+            return;
+        }
         if self.screen.fps_cap > 0 {
             let next = self.presented + std::time::Duration::from_secs_f64(1.0 / f64::from(self.screen.fps_cap));
             if Instant::now() < next {
@@ -1699,6 +1716,7 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
     let mut card_given = false;
     let mut mode_name = String::from("game");
     let mut shot: Option<String> = None;
+    let mut deck = deck::Clock::default();
     let mut town_bench = None;
     let mut frames = 60u32;
     let mut presses = String::new();
@@ -1740,6 +1758,17 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
             None => {}
         }
         match a.as_str() {
+            "--deck-rate" => {
+                deck.rate = match args.next().as_deref() {
+                    Some("30") => Some(deck::Rate::Native),
+                    Some("60") => Some(deck::Rate::Smooth),
+                    _ => {
+                        tracing::error!("--deck-rate expects 30 or 60");
+                        return ExitCode::from(2);
+                    }
+                };
+            }
+            "--deck-original-detail" => deck.original_detail = true,
             "--town-bench" | "--probe-check" => {
                 let Some(out) = args.next() else {
                     tracing::error!("{a} needs a new output directory");
@@ -1818,6 +1847,8 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
                 println!(
                     "--game DIR --town-bench NEW_DIR [--render-scale N]: compare the renderers in Infection's Mac Anu without a memory card"
                 );
+                println!("--deck-rate 30|60: pace the window at native or smooth cadence, overriding the FPS cap");
+                println!("--deck-original-detail: let Modern honor the original model choices in play");
                 println!("--probe-check NEW_DIR: check the timers with a synthetic frame, no disc needed");
                 println!("--every N: with --shot, a picture every N frames too (OUT-FRAME.png)");
                 println!(
@@ -2418,6 +2449,7 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
         settings_path,
         window_size: display.window,
         presented: Instant::now(),
+        deck,
         redraw_trace: town_bench::live::Trace::requested(),
         assets: Some(assets),
         renderer: None,
