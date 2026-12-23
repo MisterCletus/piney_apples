@@ -784,6 +784,21 @@ impl Mode for Session {
         out
     }
 
+    fn motion_scene(&self) -> Option<crate::deck::Scene> {
+        let Stage::Area(a) = &self.stage else { return None };
+        if !self.stage_playing()
+            || self.pause.is_some()
+            || self.frame_rate() != 2
+            || a.ui().menu_type() != -1
+            || a.scene_change().is_some()
+            || self.archive().is_some()
+        {
+            return None;
+        }
+        let s = a.world().scene();
+        Some([s.area, s.server, s.town, s.field, s.dungeon, s.floor])
+    }
+
     fn frame_rate(&self) -> u32 {
         match &self.stage {
             Stage::Title(t) => t.demo.frame_rate(),

@@ -21,6 +21,8 @@ struct Row {
     surface: Option<Duration>,
     present: Option<Duration>,
     total: Duration,
+    output: crate::deck::Output,
+    missed: u32,
 }
 
 const MAX: usize = 30_000;
@@ -58,7 +60,7 @@ impl Trace {
     }
 
     /// True at the recording limit. Dropping this trace then writes once.
-    pub(crate) fn end(&mut self, end: Instant, frame: u64) -> bool {
+    pub(crate) fn end(&mut self, end: Instant, frame: u64, output: crate::deck::Output, missed: u32) -> bool {
         let at = self.begin - self.origin.unwrap_or(self.begin);
         self.rows.push(Row {
             at,
@@ -67,6 +69,8 @@ impl Trace {
             surface: self.acquired.map(|s| s - self.ticked),
             present: self.acquired.map(|s| end - s),
             total: end - self.begin,
+            output,
+            missed,
         });
         self.rows.len() >= MAX || at >= Duration::from_secs(60)
     }
@@ -82,7 +86,10 @@ impl Drop for Trace {
 }
 
 fn write(out: &mut impl Write, rows: &[Row]) -> std::io::Result<()> {
-    writeln!(out, "start_us,interval_us,outside_redraw_us,game_steps,tick_draw_us,acquire_us,present_us,total_us")?;
+    writeln!(
+        out,
+        "start_us,interval_us,outside_redraw_us,game_steps,tick_draw_us,acquire_us,present_us,total_us,pose,models_interpolated,missed_slots"
+    )?;
     let mut previous: Option<&Row> = None;
     for r in rows {
         write!(out, "{},", r.at.as_micros())?;
@@ -98,7 +105,8 @@ fn write(out: &mut impl Write, rows: &[Row]) -> std::io::Result<()> {
         } else {
             write!(out, ",,")?;
         }
-        writeln!(out, "{}", r.total.as_micros())?;
+        let (pose, n) = r.output.fields();
+        writeln!(out, "{},{},{},{}", r.total.as_micros(), pose, n, r.missed)?;
         previous = Some(r);
     }
     Ok(())
@@ -112,12 +120,30 @@ mod tests {
     fn distinguishes_repeat_from_no_surface() {
         let d = Duration::from_micros;
         let rows = [
-            Row { at: d(0), steps: 1, tick: d(4000), surface: Some(d(300)), present: Some(d(40)), total: d(4340) },
-            Row { at: d(16680), steps: 0, tick: d(3), surface: None, present: None, total: d(9) },
+            Row {
+                at: d(0),
+                steps: 1,
+                tick: d(4000),
+                surface: Some(d(300)),
+                present: Some(d(40)),
+                total: d(4340),
+                output: crate::deck::Output::Intermediate(4),
+                missed: 0,
+            },
+            Row {
+                at: d(16680),
+                steps: 0,
+                tick: d(3),
+                surface: None,
+                present: None,
+                total: d(9),
+                output: crate::deck::Output::Repeat,
+                missed: 2,
+            },
         ];
         let mut csv = Vec::new();
         write(&mut csv, &rows).unwrap();
         let csv = String::from_utf8(csv).unwrap();
-        assert!(csv.ends_with("0,,,1,4000,300,40,4340\n16680,16680,12340,0,3,,,9\n"));
+        assert!(csv.ends_with("0,,,1,4000,300,40,4340,intermediate,4,0\n16680,16680,12340,0,3,,,9,repeat,0,2\n"));
     }
 }

@@ -292,6 +292,11 @@ pub trait Mode {
         Vec::new()
     }
 
+    /// An uninterrupted field scene eligible for render-only extra poses.
+    fn motion_scene(&self) -> Option<crate::deck::Scene> {
+        None
+    }
+
     /// Vertical blanks per game frame (`ccSystem::frameRate`): 1 on the
     /// desktop, 2 in the field.
     fn frame_rate(&self) -> u32 {

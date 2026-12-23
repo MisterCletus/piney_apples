@@ -504,6 +504,7 @@ impl App {
         self.archive = booted.archive;
         self.volume = booted.volume;
         self.mode = booted.mode;
+        self.deck.history = Default::default();
         self.mode.set_hud(self.screen.hud());
         self.apply_rules();
         self.listen();
@@ -643,6 +644,7 @@ impl App {
                             renderer.set_overlay(self.mode.archive());
                             renderer.render(p);
                         }
+                        self.deck.history = Default::default();
                         self.undrawn.replaced(picture);
                         // Another time line: the rewind begins again.
                         self.ring.clear();
@@ -764,6 +766,7 @@ impl App {
                     renderer.set_overlay(self.mode.archive());
                     renderer.render(p);
                 }
+                self.deck.history = Default::default();
                 self.undrawn.replaced(picture);
                 format!("Rewound to frame {frame}")
             }
@@ -785,6 +788,8 @@ impl App {
         let rate = f64::from(self.mode.frame_rate().max(1));
         let speed = self.fast_speed();
         let due = self.pace.due(elapsed, rate, speed, now);
+        let pending = self.undrawn.pending();
+        let mut submitted = false;
         let mut steps = 0;
         while due.another(steps) {
             steps += 1;
@@ -911,6 +916,7 @@ impl App {
             // Drawn when presented, or when the next frame samples it (a
             // stream's feedback).
             if let Some(renderer) = &mut self.renderer {
+                submitted = true;
                 self.undrawn.stepped(frame, self.mode.archive(), |f, overlay| {
                     renderer.set_overlay(overlay);
                     renderer.render(f);
@@ -918,7 +924,13 @@ impl App {
             }
             self.keep_rewind_state(None);
         }
-        self.draw();
+        let regular = speed.is_none()
+            && self.fast_speed().is_none()
+            && !self.console.open
+            && self.quit.is_none()
+            && self.rewinding.is_none()
+            && rate == 2.0;
+        self.draw_window(steps, submitted, regular && !pending);
         // The sound kept in step with the frames run.
         let pace = self.fast.sound(speed, f64::from(steps) * rate, elapsed.as_secs_f64() * fast::VBLANK_HZ);
         if pace != self.sound_pace
@@ -934,6 +946,33 @@ impl App {
             let title = if self.launching { "piney".to_string() } else { format!("piney - {}", self.volume.title()) };
             w.window.set_title(&title);
         }
+    }
+
+    /// With two slots per field tick, use the first for a midpoint and the
+    /// second for the exact new pose. The pending original stays available
+    /// to feedback effects, state saves, and the next tick. On a late tick
+    /// discard the extra pose, never a simulation step.
+    fn draw_window(&mut self, steps: u32, submitted: bool, regular: bool) {
+        self.deck.output = if self.undrawn.pending() {
+            deck::Output::Original
+        } else if steps > 0 {
+            deck::Output::Other
+        } else {
+            deck::Output::Repeat
+        };
+        if self.deck.rate == Some(deck::Rate::Smooth) && steps > 0 {
+            let scene = if regular && submitted { self.mode.motion_scene() } else { None };
+            let continuous = steps == 1 && self.deck.missed == 0;
+            if let Some((mid, n)) = self.deck.history.advance(scene, continuous, self.undrawn.pair())
+                && let Some(renderer) = &mut self.renderer
+            {
+                renderer.set_overlay(None);
+                renderer.render(&mid);
+                self.deck.output = deck::Output::Intermediate(n);
+                return;
+            }
+        }
+        self.draw();
     }
 
     /// The frame a redraw held back, drawn.
@@ -952,6 +991,7 @@ impl App {
         let instance = self.instance.get_or_insert_with(|| {
             wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(Box::new(self.display.clone())))
         });
+        self.deck.history = Default::default();
         let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
@@ -1089,6 +1129,7 @@ impl ApplicationHandler for App {
         }
         self.last = Instant::now();
         self.deck.next = None;
+        self.deck.history = Default::default();
         window.request_redraw();
     }
 
@@ -1206,7 +1247,7 @@ impl ApplicationHandler for App {
                 self.present();
                 self.presented = Instant::now();
                 if let Some(trace) = &mut self.redraw_trace
-                    && trace.end(self.presented, self.frame_no)
+                    && trace.end(self.presented, self.frame_no, self.deck.output, self.deck.missed)
                 {
                     self.redraw_trace = None;
                 }

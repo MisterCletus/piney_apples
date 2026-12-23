@@ -1,6 +1,52 @@
 //! Optional Deck presentation cadence. The simulation retains its own clock.
 //! A target is measured from the previous slot, never from the end of a draw.
+mod pose;
+
+use piney_render::Frame;
 use std::time::{Duration, Instant};
+
+pub(crate) type Scene = [i32; 6];
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub(crate) enum Output {
+    #[default]
+    Repeat,
+    Original,
+    Intermediate(usize),
+    Other,
+}
+
+impl Output {
+    pub fn fields(self) -> (&'static str, usize) {
+        match self {
+            Self::Repeat => ("repeat", 0),
+            Self::Original => ("original", 0),
+            Self::Intermediate(n) => ("intermediate", n),
+            Self::Other => ("other", 0),
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct History(Option<Scene>);
+
+impl History {
+    /// Only successive single, unbroken simulation ticks may be joined.
+    /// When there was a missed presentation slot, use the latest state.
+    pub fn advance(
+        &mut self,
+        scene: Option<Scene>,
+        continuous: bool,
+        pair: Option<(&Frame, &Frame)>,
+    ) -> Option<(Frame, usize)> {
+        let previous = std::mem::replace(&mut self.0, scene);
+        if !continuous || scene.is_none() || previous != scene {
+            return None;
+        }
+        let (old, new) = pair?;
+        pose::midpoint(old, new)
+    }
+}
 
 // One 59.94 Hz vertical blank rounded up to a nanosecond. Using the same
 // period for both rates prevents a 30 -> 60 change from shifting phase.
@@ -18,6 +64,8 @@ pub(crate) struct Clock {
     pub original_detail: bool,
     pub next: Option<Instant>,
     pub missed: u32,
+    pub history: History,
+    pub output: Output,
     stride: u32,
 }
 
