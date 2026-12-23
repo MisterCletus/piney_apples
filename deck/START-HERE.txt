@@ -1,0 +1,70 @@
+PINEY DECK    /    PREVIEW 1
+Unofficial Steam Deck build of Toyz's Piney Apples
+US .hack//Infection • Requires your existing built game
+
+FIRST RUN
+
+1. Close Piney Apples. Extract PineyDeckPreview beside piney-apples-data.
+   When you open that parent folder, you should see both folders.
+   The old PineyDeck test kit can stay where it is.
+
+2. Open PineyDeckPreview. Right-click empty space and choose Open Terminal
+   Here. Run the following line. The two characters ./ mean "in this folder".
+
+       ./Try60.sh
+
+   If it says Permission denied, run this once and try again.
+
+       chmod +x ./*.sh lib/*.sh lib/piney-game
+
+3. You should appear in Mac Anu. Walk toward the bridge, turn the camera,
+   and zoom in and out for about 30 seconds. Tilt the right stick forward
+   and back or use I and K. R3 fast-forward is disabled for these tests.
+   Quit normally with Escape so the report can be written.
+
+4. Run ./Try30.sh and repeat the same route. Both runs start fresh and
+   use no memory card. Keep display and power settings the same. The
+   results folder has one timestamped folder per test. Send summary.txt
+   and redraw.csv from each test if you want them compared. No game
+   files or local.log are needed. No data is uploaded automatically.
+
+For Steam Input, add Try60.sh and Try30.sh as non-Steam games with a
+gamepad layout and leave Proton off. A 60 Hz display setting works well
+for comparing the two modes. Leave Steam's frame limiter off for the test.
+
+REGULAR PLAY
+
+Play60.sh starts at the game's normal beginning with smoothing on.
+Play30.sh starts the same game with original field motion and pacing.
+Both use the same separate card, start with rewind off and retain R3
+fast-forward. The card starts empty. No existing save is imported.
+
+The preview stores its data under the desktop's data directory, usually
+~/.local/share/piney-deck-preview/. The game card is in memcard/slot1.
+Keep this folder if you remove the preview. You can go back to the
+original launcher at any time. Progress is separate between the two.
+
+WHAT TO LOOK FOR
+
+The field still advances about 30 times per second. The 60 mode aims to
+draw another 3D pose between updates. Watch buildings while turning
+and moving characters. The HUD, effects and shadows may move in steps.
+A hitch, camera cut or ambiguous model match can cause a skipped midpoint.
+The smoother poses can add about one display interval of visual delay.
+The summary counts app submissions. Actual display timing can differ.
+
+OTHER OPTIONS
+
+The default is 3x with Modern and the original district detail. For a
+lighter run, use ./Try60.sh 2. To try Modern's full models at 3x, use
+./Try60.sh 3 full. The Play shortcuts accept the same arguments.
+
+Check.sh does a small driver test without game data. Compare.sh repeats
+the earlier offscreen renderer benchmark. Use Try60.sh to measure live
+interpolation. If the folder is elsewhere, set the path to the directory
+containing infection.disc and chunks.pak when starting a shortcut.
+
+    PINEY_GAME_DIR="/path/to/piney-apples-data/game" ./Try60.sh
+
+If anything fails, check the most recent local.log under results. It may
+include paths or device information. Keep it private unless reviewed.

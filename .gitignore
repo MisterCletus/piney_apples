@@ -10,3 +10,12 @@ __pycache__/
 *.pyc
 /.claude/worktrees/
 /dist
+
+# Local Deck preview binaries, staging output and timing files.
+/deck/results/
+/deck/lib/piney-game
+/deck/lib/piney-game.*
+/deck/licenses/
+/deck/SHA256SUMS
+/piney-apples-data/
+/deck/piney-apples-data/

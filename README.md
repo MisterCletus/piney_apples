@@ -1,5 +1,7 @@
 # piney apples
 
+> **Steam Deck preview branch** — [First steps, build and Git guide](DECK.md). The instructions below describe Toyz’s upstream releases.
+
 A native port of the four .hack games for the PlayStation 2 (CyberConnect2 /
 Bandai, 2002-2003): .hack//Infection, .hack//Mutation, .hack//Outbreak and
 .hack//Quarantine. It is the games' engine rewritten in Rust, and it is made
