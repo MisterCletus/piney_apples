@@ -40,9 +40,7 @@ pub const RESET: i32 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Phase {
-    /// The frame of the signal (`ccThGameCtrl`'s first step, the host's).
-    Signalled,
-    /// The next frame: `ccThGameCtrl`'s second step.
+    /// `ccThGameCtrl`'s step that starts the task.
     Start,
     /// `ccThGameOver` waiting: frames since it started.
     Wait(u32),
@@ -68,6 +66,9 @@ pub struct GameOverTask {
     over: Option<Anm>,
     #[serde(with = "piney_data::keyed::archive_opt")]
     archive: Option<Arc<Archive>>,
+    /// `ccGame::CheckSceneReplace()` for the scene Kite fell in, which
+    /// `ccSndGameOver` reads.
+    replaced: bool,
 }
 
 /// What a frame of the game over asks of the area.
@@ -80,20 +81,21 @@ pub struct Step {
 }
 
 impl GameOverTask {
-    pub fn new(archive: Option<Arc<Archive>>) -> GameOverTask {
+    pub fn new(archive: Option<Arc<Archive>>, replaced: bool) -> GameOverTask {
         GameOverTask {
-            phase: Phase::Signalled,
+            phase: Phase::Start,
             noise: None,
             fade: ScFade::default(),
             black: false,
             over: None,
             archive,
+            replaced,
         }
     }
 
     /// Whether the field's tasks are still there.
     pub fn field_runs(&self) -> bool {
-        matches!(self.phase, Phase::Signalled | Phase::Start | Phase::Wait(_) | Phase::Noise)
+        matches!(self.phase, Phase::Start | Phase::Wait(_) | Phase::Noise)
     }
 
     /// One frame: `cc` is `ccRand`, `rand` newlib's; the noise's draws go
@@ -107,12 +109,10 @@ impl GameOverTask {
         events: &mut Vec<Event>,
     ) -> Step {
         match self.phase {
-            // ccThGameCtrl's second step: CloseChat, ccChangeCmndTarget(0)
-            // (the host's), ccSndGameOver, ccThGameOver started (its
+            // ccThGameCtrl's step: ccSndGameOver, ccThGameOver started (its
             // ccGameOverNoise made, drawing the bands from rand).
-            Phase::Signalled => self.phase = Phase::Start,
             Phase::Start => {
-                events.push(Event::SoundGameOver);
+                events.push(Event::SoundGameOver { replaced: self.replaced });
                 self.noise = Some(GameOverNoise::new(rand));
                 self.phase = Phase::Wait(1);
             }

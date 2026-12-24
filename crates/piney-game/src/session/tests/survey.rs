@@ -602,8 +602,7 @@ impl StoryPilot {
             .ok()
             .and_then(|mut d| crate::mode::area::story_world_man(&mut d, n, false).ok())
             .map_or(0, |wm| {
-                let volume = piney_data::volume::Volume::from_number(words.volume).unwrap_or_default();
-                let (k, r) = story_rank(&wm, volume, server, n);
+                let (k, r) = story_rank(&wm, words.volume, server, n);
                 (0..4).map(|fl| words.analyze_enemies(server, k, r + fl)).max().unwrap_or(0) as i16
             });
         self.needs.insert((server, n), lv);
@@ -764,7 +763,17 @@ impl StoryPilot {
         }
     }
 
+    /// The pad for this frame. The pilot thinks in America's buttons; on a
+    /// Japanese disc circle decides and cross cancels.
     pub(super) fn next(&mut self, s: &Session, f: u64) -> Raw {
+        let raw = self.american(s, f);
+        match s.env.volume.region() {
+            piney_data::volume::Region::America => raw,
+            piney_data::volume::Region::Japan => Raw { buttons: ok_and_cancel_changed(raw.buttons), ..raw },
+        }
+    }
+
+    fn american(&mut self, s: &Session, f: u64) -> Raw {
         if matches!(s.stage, Stage::Area(ref t) if !t.in_town()) {
             self.detour_since = None;
         }
@@ -1190,7 +1199,7 @@ impl StoryPilot {
         // A dungeon whose way out leads to a wanted field (an arena) is
         // where the story wants him.
         let exit = match w.area().kind() {
-            MapKind::Dungeon(d) => piney_data::dungeon::special::exit_field(d.event_area, w.volume().number() as u32),
+            MapKind::Dungeon(d) => piney_data::dungeon::special::exit_field(d.event_area, w.volume()),
             _ => None,
         };
         let here = wants.iter().any(|x| match *x {
@@ -1586,7 +1595,12 @@ impl StoryPilot {
                 (3, Action::Chat { row, .. }) => press(go_to(row)),
                 (3, Action::Designate { .. }) if m.list().page != 2 => press(Buttons::RIGHT),
                 (3, Action::Designate { slot, .. }) => press(go_to(slot as i16 - 1)),
-                (71, _) => press(go_to(0)),
+                // "Use a skill": first, but under the three orders of a
+                // fight on Japan's Vol. 1.
+                (71, _) => {
+                    let below = w.volume().first() && w.combat().battle.in_battle != 0;
+                    press(go_to(if below { 3 } else { 0 }))
+                }
                 (72, Action::Designate { page, .. }) if m.list().page != page => {
                     press(if m.list().page < page { Buttons::RIGHT } else { Buttons::LEFT })
                 }
@@ -2707,6 +2721,12 @@ pub(super) fn path_wide(
     out
 }
 
+/// Cross for circle and circle for cross.
+fn ok_and_cancel_changed(b: Buttons) -> Buttons {
+    let pair = Buttons::CROSS | Buttons::CIRCLE;
+    if b.contains(pair) || !b.intersects(pair) { b } else { Buttons(b.bits() ^ pair.bits()) }
+}
+
 #[test]
 #[ignore]
 fn story_survey() {
@@ -2714,6 +2734,17 @@ fn story_survey() {
     match only {
         Some(n) => survey("infection", n..=n),
         None => survey("infection", 1..=31),
+    }
+}
+
+/// The same on Japan's Vol. 1.
+#[test]
+#[ignore]
+fn japans_story_survey() {
+    let only = std::env::var("PINEY_SURVEY_ONLY").ok().and_then(|v| v.parse().ok());
+    match only {
+        Some(n) => survey("infection-jp", n..=n),
+        None => survey("infection-jp", 1..=31),
     }
 }
 
@@ -2934,6 +2965,13 @@ fn infection_whole_story() {
     whole_story("infection");
 }
 
+/// Japan's Vol. 1, as [`infection_whole_story`].
+#[test]
+#[ignore]
+fn japans_vol_1_whole_story() {
+    whole_story("infection-jp");
+}
+
 /// Mutation from a new game to its ending under the autopilot, the party
 /// kept up: each story event's end as it comes, until event 116's. A
 /// diagnostic (`--ignored --nocapture`; `PINEY_SURVEY_FRAMES`, 2,000,000).
@@ -3066,7 +3104,22 @@ fn whole_story(disc: &str) {
     let stall: u64 = std::env::var("PINEY_SURVEY_STALL").ok().and_then(|v| v.parse().ok()).unwrap_or(200_000);
     let mut last_end = 0u64;
     let mut best_levels = 0i32;
+    // `PINEY_SURVEY_SAVE=FRAME:FILE` writes the game as it stands at that
+    // frame, and `PINEY_SURVEY_LOAD=FILE` goes on from there with a new
+    // pilot: a fight far into the story looked at again in seconds.
+    let keep = std::env::var("PINEY_SURVEY_SAVE").ok();
+    let keep = keep.as_deref().and_then(|v| v.split_once(':')).map(|(at, file)| (at.parse::<u64>().unwrap(), file));
+    if let Ok(file) = std::env::var("PINEY_SURVEY_LOAD") {
+        let (archive, disc, card) = (s.env.archive.clone(), s.env.iso.clone(), s.env.card.clone());
+        let against = piney_data::keyed::Against { archive, volume, disc: Some(disc), card };
+        s.restore(piney_data::keyed::read(&std::fs::read(file).unwrap(), against).unwrap()).unwrap();
+    }
     for f in 0..frames {
+        if let Some((at, file)) = keep
+            && f == at
+        {
+            std::fs::write(file, piney_data::keyed::write(&s.view(), volume).unwrap()).unwrap();
+        }
         // As the survey's god: the infection held at 0, the hack's cores.
         if aids != Aids::None && f.is_multiple_of(30) {
             s.console("infection 0");
@@ -3964,7 +4017,7 @@ fn walk_to_door(a: &crate::mode::area::AreaMode) -> Option<Raw> {
 /// the dungeon's room of type 16 or more (area 46's to field 2).
 fn arena_door(w: &piney_world::world::World, wants: &[Want]) -> Option<(usize, usize)> {
     let MapKind::Dungeon(d) = w.area().kind() else { return None };
-    let field = piney_data::dungeon::special::exit_field(d.event_area, w.volume().number() as u32)?;
+    let field = piney_data::dungeon::special::exit_field(d.event_area, w.volume())?;
     wants.contains(&Want::Area(field as i16)).then_some(())?;
     let r = d.edit?.rooms.iter().find(|r| r.room_type >= 16)?;
     Some((r.floor as usize, r.index as usize))
@@ -3979,13 +4032,15 @@ pub(super) fn fighters(a: &crate::mode::area::AreaMode) -> String {
         let ch = &c.scene.chars[k];
         match &ch.body {
             Body::Spc(p) => format!(
-                "{}/{} sp {}/{} lv {} cond {:?} act {} cnt {} flags {:#x}",
+                "{}/{} sp {}/{} lv {} cond {:?} skill {}/{} act {} cnt {} flags {:#x}",
                 ch.hp,
                 ch.max_hp,
                 ch.sp,
                 ch.max_sp,
                 p.base.level,
                 &ch.cond.v[..2],
+                ch.skill_id,
+                ch.skill_status,
                 ch.spc_char.act_num,
                 ch.spc_char.cnt,
                 ch.spc_char.flags
@@ -4003,15 +4058,17 @@ pub(super) fn fighters(a: &crate::mode::area::AreaMode) -> String {
                     .as_ref()
                     .map_or(String::new(), |b| format!(" boss act {} epitaph {}", b.base.act_num, b.base.epitaph));
                 format!(
-                    "{} {}/{} lv {} pp {} break {}{boss} at {d:.0} aims {:?} skill {}",
+                    "{} act {} {}/{} lv {} pp {} break {}{boss} at {d:.0} aims {:?} skill {}/{}",
                     String::from_utf8_lossy(&f.row.name),
+                    c.foes.get(k).and_then(Option::as_ref).map_or(-1, |e| e.act_num),
                     ch.hp,
                     ch.max_hp,
                     f.row.base.level,
                     p.pp,
                     p.pp_count,
                     ch.target_char,
-                    ch.skill_id
+                    ch.skill_id,
+                    ch.skill_status
                 )
             }
             Body::Other { .. } => String::new(),
@@ -4019,7 +4076,14 @@ pub(super) fn fighters(a: &crate::mode::area::AreaMode) -> String {
     };
     let party: Vec<_> = c.members.iter().map(|&(_, k)| one(k)).collect();
     let foes: Vec<_> = foes(c).into_iter().map(one).collect();
-    format!("party {party:?} foes {foes:?}")
+    // The skills under way: id, caster to target, status, frames run.
+    let skills = c.skills.borrow();
+    let runs: Vec<_> = skills
+        .runs
+        .iter()
+        .map(|r| format!("{} {:?}>{:?} st {} f {}", r.id, r.creator, r.target, r.status, r.count))
+        .collect();
+    format!("party {party:?} foes {foes:?} runs {runs:?}")
 }
 
 /// Outbreak's story start 211 in area 47's field: the straight walk to

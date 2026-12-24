@@ -8,7 +8,7 @@
 //! waits for [`crate::World::close_menu`] (docs/engine/field-game.md).
 
 use crate::ee::{self, F, HALF_PI, V4, pi_limit};
-use piney_data::volume::Volume;
+use piney_data::volume::{Revision, Volume};
 
 use crate::world::CharId;
 
@@ -32,6 +32,7 @@ const SORT_REACH: F = 0x453b_8000;
 /// `ccCheckTargetRange`'s constants.
 const NEAR: F = 0x4270_0000; // 60
 const REACH: F = 0x4396_0000; // 300
+const REACH_FIRST: F = 0x437a_0000; // 250, Japan's Vol. 1
 const REACH_EYE: F = 0x43fa_0000; // 500
 const BATTLE_REACH_OBJ: F = 0x4316_0000; // 150
 const BATTLE_REACH_EYE: F = 0x43c8_0000; // 400
@@ -267,17 +268,20 @@ pub fn sort(leader: &Leader, cands: &mut [Cmnd]) -> Vec<usize> {
 }
 
 /// `ccCheckTargetRange(t)`: 0 out of reach, 1 in reach, 2 in the wider
-/// battle reach. `in_battle` is `game.inBattle != 0`.
+/// battle reach. `in_battle` is `game.inBattle != 0`. Japan's Vol. 1 (gcmn
+/// 0x004cdef0) reaches 250, has no reach of its own for the eye view and
+/// does not pass over type bit 0x8000 in a fight.
 pub fn check_range(leader: &Leader, c: &Cmnd, eye: bool, in_battle: bool) -> u8 {
     let widths = |r: F| ee::add(ee::add(r, leader.width), c.width);
     // The angle off his heading, from +y (pi/2 ahead), wrapped into
     // (-pi, pi].
     let off = || pi_limit(ee::add(HALF_PI, ee::sub(c.dirc, leader.dirc[2])));
     let within = |a: F, cone: F| ee::le(a, cone) && !ee::lt(a, ee::neg(cone));
-    if !eye {
-        let mut reach = REACH;
+    let first = leader.volume.revision() == Revision::InfJp;
+    if !eye || first {
+        let mut reach = if first { REACH_FIRST } else { REACH };
         if in_battle {
-            if c.flags & 0x8000 != 0 {
+            if c.flags & 0x8000 != 0 && !first {
                 return 0;
             }
             reach = if c.flags & 0x0784_00ef == 0 { NEAR } else { BATTLE_REACH_OBJ };
@@ -336,10 +340,7 @@ struct Arrays {
 
 impl Arrays {
     fn on(volume: Volume) -> Self {
-        match volume {
-            Volume::Inf | Volume::Mut => Arrays { near: 0, wide: 8 },
-            Volume::Out | Volume::Qua => Arrays { near: 8, wide: 0 },
-        }
+        if volume.revision() >= Revision::Out { Arrays { near: 8, wide: 0 } } else { Arrays { near: 0, wide: 8 } }
     }
 }
 
@@ -347,9 +348,9 @@ impl Arrays {
 /// candidates, `pri` the running `cmndTargetPriNum` (mode 2 steps it). None
 /// while the leader is off the lists, down or held. Anyone down is passed
 /// over, and the party and walking PCs in a fight, on fields 1-12, while held
-/// and at a gate. The rest go into two stack arrays of 8 that lie one after
-/// the other (see [`Arrays`]), so a ninth in the first array runs into the
-/// second's first.
+/// and at a gate (not at a gate on Japan's Vol. 1). The rest go into two stack
+/// arrays of 8 that lie one after the other (see [`Arrays`]), so a ninth in
+/// the first array runs into the second's first.
 pub fn select_target(
     leader: &Leader,
     kite: &LeaderState,
@@ -371,6 +372,7 @@ pub fn select_target(
         }
         slots[at] = Some(i);
     };
+    let at_gates = leader.volume.revision() > Revision::InfJp;
     let (mut near, mut wide) = (0usize, 0usize);
     for &i in sorted {
         let c = &cands[i];
@@ -385,7 +387,7 @@ pub fn select_target(
             && (scope.in_battle
                 || (1..13).contains(&scope.field)
                 || c.cond.held()
-                || (c.flags & 4 != 0 && matches!(c.act, 12..=14)))
+                || (at_gates && c.flags & 4 != 0 && matches!(c.act, 12..=14)))
         {
             continue;
         }
@@ -504,14 +506,12 @@ pub fn in_area(leader: &Leader, kite: &LeaderState, cands: &[Cmnd], ch: &Member,
 }
 
 /// The value `ccThGameCtrl` gives `SetInBattle` (0x00517c50-0x00517d2c):
-/// 1 when `inBattleDist` is negative on fields 1-12, when it is -2.0, or
-/// when an enemy is within it of one of the party (`ccCheckInAreaCmnd(member,
-/// 0xe0, 6, inBattleDist)`), else 0.
+/// 1 when `inBattleDist` is negative on fields 1-12 or is -2.0 (neither on
+/// Japan's Vol. 1), or when an enemy is within it of one of the party
+/// (`ccCheckInAreaCmnd(member, 0xe0, 6, inBattleDist)`), else 0.
 pub fn battle_now(leader: &Leader, kite: &LeaderState, party: &Party, cands: &[Cmnd], field: i32, dist: F) -> i32 {
-    if ee::lt(dist, 0) && (1..13).contains(&field) {
-        return 1;
-    }
-    if ee::eq(ALWAYS, dist) {
+    let first = leader.volume.first();
+    if !first && (ee::lt(dist, 0) && (1..13).contains(&field) || ee::eq(ALWAYS, dist)) {
         return 1;
     }
     let near = party.slots.iter().flatten().any(|m| in_area(leader, kite, cands, m, flags::ENEMY, 6, dist));
@@ -622,12 +622,9 @@ pub struct Targeting {
     /// game over, `ghoFlag` or `menuClrWait` held it. The map button
     /// itself is `piney-game`'s.
     pub map_test: bool,
-    /// The game over began ([`Ctrl::GameOver`]): the task has left its
-    /// loop.
-    pub over: bool,
-    /// The game over's `ccChangeCmndTarget(0)` is still to come (the
-    /// frame after).
-    over_clear: bool,
+    /// The last step of the game over ([`Ctrl::GameOver`]) once it began:
+    /// the task has left its loop.
+    pub over: Option<OverStep>,
     /// The last target's base flags, from when it was chosen: the action
     /// button reads `cmndTarget->base->type` even once the target has left
     /// the lists (it is not re-checked while the leader is off them).
@@ -729,9 +726,63 @@ pub enum Ctrl {
     /// attack was requested ([`Host::skill_request`]) and
     /// `cmndTargetFix` set; [`Out::pl_attack`] carries `plAttack`.
     Attack { who: CharId },
-    /// The party is wiped out (or `compulsionGameOver`): the task leaves
-    /// its loop for the game over (0x0051791c on), which the caller runs.
-    GameOver,
+    /// The party is wiped out (or `compulsionGameOver`): the task has left
+    /// its loop for the game over (0x0051791c on), whose step of this frame
+    /// the caller runs.
+    GameOver(OverStep),
+}
+
+/// The game over's steps in `ccThGameCtrl` (gcmn 0x0051791c), a frame each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum OverStep {
+    /// `compulsionGameOver` set, `game.pauseFlag`, the menus forbidden,
+    /// their panels and the map going, and `CloseMenu`, which breathes.
+    /// Japan's Vol. 1 neither pauses nor closes the menu, and holds the
+    /// party in this frame.
+    Close,
+    /// `ccMessage::Close`, the party held, `ccClearConditionAllEnemy`.
+    Hold,
+    /// `CloseChat`, no target, `ccSndGameOver`, `ccThGameOver` started.
+    Start,
+    /// Waiting for its noise to end.
+    Wait,
+}
+
+impl OverStep {
+    /// The step of the frame after.
+    fn next(self, volume: Volume) -> OverStep {
+        match self {
+            OverStep::Close if volume.first() => OverStep::Start,
+            OverStep::Close => OverStep::Hold,
+            OverStep::Hold => OverStep::Start,
+            OverStep::Start | OverStep::Wait => OverStep::Wait,
+        }
+    }
+
+    /// Whether the step takes the registered character `listed` on a command
+    /// list, its `dead` as given, off it (`ccDeleteCmnd`), and with it
+    /// whether it is put under manual control (`ManualModeAI(1)`,
+    /// `SetRemoteCmd(0)`): one standing or reviving, on Japan's Vol. 1 each.
+    /// Everyone goes at first, then whoever is back on a list.
+    pub fn holds(self, volume: Volume, listed: bool, dead: i16) -> Option<bool> {
+        let first = volume.first();
+        let taken = match self {
+            OverStep::Close => first,
+            OverStep::Hold => true,
+            OverStep::Start | OverStep::Wait => listed && !first,
+        };
+        taken.then_some(first || matches!(dead, 0 | 5))
+    }
+
+    /// Whether the step forbids the menus and sends their panels and the map
+    /// away (`forbid` 1, `panelStatus` and `mapStatus` 3).
+    pub fn forbids(self, volume: Volume) -> bool {
+        match self {
+            OverStep::Close => true,
+            OverStep::Hold => false,
+            OverStep::Start | OverStep::Wait => !volume.first(),
+        }
+    }
 }
 
 /// One frame of [`Targeting::frame`].
@@ -758,15 +809,18 @@ pub fn action_mode(menu: u16, area: i32) -> i16 {
 }
 
 /// The PERSONAL menu the triangle opens (gcmn 0x005181d0): 0 in a town; in
-/// a field 2 on fields 1-12 and 67, and on 13 while operation 14 is held,
-/// else 1; in a dungeon 1 on the special floors (types 8 and 9), else 2.
-/// (Another area keeps the last menu chosen; 0 here.)
-fn personal_menu(input: &Input, host: &mut dyn Host) -> i16 {
+/// a field 2 on fields 1-12 and 67, and on 13 while operation 14 is held
+/// (Japan's Vol. 1 knows 1-12 alone), else 1; in a dungeon 1 on the special
+/// floors (types 8 and 9), else 2. (Another area keeps the last menu chosen;
+/// 0 here.)
+fn personal_menu(volume: Volume, input: &Input, host: &mut dyn Host) -> i16 {
     match input.area {
-        1 => {
-            let f = input.field;
-            if (1..13).contains(&f) || f == 67 || (f == 13 && !host.check_operate(14)) { 2 } else { 1 }
-        }
+        1 => match input.field {
+            1..13 => 2,
+            67 if !volume.first() => 2,
+            13 if !volume.first() && !host.check_operate(14) => 2,
+            _ => 1,
+        },
         2 => {
             if matches!(input.dungeon_type, 8 | 9) {
                 1
@@ -798,19 +852,16 @@ impl Targeting {
     ) -> Out {
         let mut out = Out { step: None, pl_attack: input.pl_attack, pause: None };
         self.map_test = false;
-        if self.over {
-            if self.over_clear {
-                self.over_clear = false;
-                if self.target.is_some() {
-                    self.prev = self.target.take();
-                }
+        let over = match self.over {
+            Some(s) => Some(s.next(leader.volume)),
+            None => (annihilated(&b.party) || b.compulsion_game_over).then_some(OverStep::Close),
+        };
+        if let Some(step) = over {
+            if step == OverStep::Start && self.target.is_some() {
+                self.prev = self.target.take();
             }
-            return out;
-        }
-        if annihilated(&b.party) || b.compulsion_game_over {
-            self.over = true;
-            self.over_clear = true;
-            out.step = Some(Ctrl::GameOver);
+            self.over = over;
+            out.step = Some(Ctrl::GameOver(step));
             return out;
         }
         host.recovery();
@@ -833,7 +884,10 @@ impl Targeting {
         }
         self.map_test = true;
         // ccPlayerMenuCheck: the party is standing (above), the skill, the
-        // act; then ccLoadDispCheck.
+        // act, on Japan's first two the eye view; then ccLoadDispCheck.
+        if input.eye && leader.volume.revision() < Revision::Inf {
+            return out;
+        }
         if host.skill_check() >= 2 || matches!(b.kite.act, 12 | 13) || b.load_disp {
             return out;
         }
@@ -898,15 +952,18 @@ impl Targeting {
         if input.option && host.check_operate(12) {
             return open(self, out, 12);
         }
+        // Japan's Vol. 1 leaves plAttack to the frame's end, which a held or
+        // fallen Kite does not reach.
+        let first = leader.volume.first();
         if b.kite.cond.held() {
-            return self.clear_attack(out);
+            return if first { out } else { self.clear_attack(out) };
         }
         if input.personal && host.check_operate(11) {
-            let menu = personal_menu(input, host);
+            let menu = personal_menu(leader.volume, input, host);
             return open(self, out, menu);
         }
         if b.kite.cond.dead != 0 {
-            return self.clear_attack(out);
+            return if first { out } else { self.clear_attack(out) };
         }
         if input.action && host.check_operate(9) {
             let Some(t) = self.target else {
@@ -1398,7 +1455,24 @@ mod tests {
         b.party.num = 1;
         b.party.slots[1] = None;
         let out = t.frame(&leader, &mut cands, &input, &b, &mut game, &mut host);
-        assert_eq!(out.step, Some(Ctrl::GameOver));
+        assert_eq!(out.step, Some(Ctrl::GameOver(OverStep::Close)));
+    }
+
+    /// The game over a frame at a time: `CloseMenu` breathes before the
+    /// party is held; Japan's Vol. 1 holds it at once, and never again.
+    #[test]
+    fn the_game_over_s_steps_by_the_disc() {
+        let steps = |volume| {
+            std::iter::successors(Some(OverStep::Close), move |s| Some(s.next(volume))).take(5).collect::<Vec<_>>()
+        };
+        use OverStep::*;
+        assert_eq!(steps(Volume::Inf), [Close, Hold, Start, Wait, Wait]);
+        assert_eq!(steps(Volume::InfJp), [Close, Start, Wait, Wait, Wait]);
+        assert_eq!(Hold.holds(Volume::Inf, false, 4), Some(false));
+        assert_eq!(Wait.holds(Volume::Qua, true, 0), Some(true));
+        assert_eq!(Wait.holds(Volume::Qua, false, 0), None);
+        assert_eq!(Close.holds(Volume::InfJp, false, 4), Some(true));
+        assert_eq!(Wait.holds(Volume::InfJp, true, 0), None);
     }
 
     #[test]

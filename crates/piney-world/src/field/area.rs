@@ -26,7 +26,7 @@ use piney_render::VertexEdits;
 
 use crate::area::AreaCore;
 use crate::chara::pose::Play;
-use crate::draw::{self, Draw, FLOOR_LAYER, OBJ_LAYER, OBJ2_LAYER};
+use crate::draw::{self, Draw, FLOOR_LAYER, OBJ_LAYER, OBJ2_LAYER, REF_LAYER};
 use crate::ee::{self, F, ONE, V4};
 use crate::field::ambient::Weather;
 use crate::field::def::FieldDef;
@@ -219,8 +219,13 @@ fn fade(d: F, near: F, far: F, len: F) -> F {
 
 impl FieldArea {
     /// [`FieldArea::with_world`] on server 0, not hacked.
-    pub fn new(archive: &Arc<Archive>, params: field::Params, field_rand: &mut Rng) -> Result<FieldArea> {
-        FieldArea::with_world(archive, Volume::Inf, params, 2, 0, None, field_rand)
+    pub fn new(
+        archive: &Arc<Archive>,
+        volume: Volume,
+        params: field::Params,
+        field_rand: &mut Rng,
+    ) -> Result<FieldArea> {
+        FieldArea::with_world(archive, volume, params, 2, 0, None, field_rand)
     }
 
     /// `WORLD::WORLD`, `Init` and `Generate` for `params` (a story area's
@@ -1083,10 +1088,6 @@ pub fn active_layer(layer: i16) -> u8 {
     (0..=6).find(|&k| ambient_layer(k) == layer).unwrap_or(0)
 }
 
-/// `refLayer` (`WORLD_MAN` +0x4d0, priority 30), where the heat haze and
-/// the frame buffer's copy it samples go.
-pub const REF_LAYER: i16 = 30;
-
 /// `ccDrawEnv::SetFog(near, far, 0, percent, colour)` as VU1 fogs each
 /// vertex by its depth.
 pub fn set_fog(fog: &field::Fog) -> piney_render::DepthFog {
@@ -1155,7 +1156,7 @@ mod tests {
             skip_init: false,
         };
         let mut rng = Rng::POWER_ON;
-        FieldArea::new(archive, params, &mut rng).unwrap()
+        FieldArea::new(archive, Volume::Inf, params, &mut rng).unwrap()
     }
 
     /// Issue #38: each field object owns its `ccModelHit`s (`ccObj::Init`

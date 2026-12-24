@@ -6,12 +6,16 @@
 //! anything unless that pass was skipped or a member's Change Equipment
 //! wrote its mark. The port keeps the same 36 bytes
 //! ([`MenuCtrl::chat_mem`]). The steps are in docs/engine/field-ui.md.
+//! Vol. 1 of Japan knows no equipment orders: nothing is kept or told, and
+//! its town page is one window of the two orders, without tabs or members.
 
 use crate::Request;
 use crate::ctrl::{After, Cont, Ctx, Draw, Flow, MenuCtrl, SE_BACK, SE_OK};
 use crate::menus::check_operate;
-use crate::menus::system::{extract_menu, push_msg_requests, str_cat};
-use crate::spr::{Obj, set_clm};
+use crate::menus::system::{extract_menu, push_msg_requests};
+use crate::spr::{Obj, slot_rows};
+use piney_desktop::draw::kanji::Kt;
+use piney_desktop::draw::kanji::slots::push_slot;
 
 /// Whether the Sprite Ocarina's order shows: in a dungeon, not floors 8 or
 /// 9, not in battle, operation 14 allowed.
@@ -96,6 +100,10 @@ pub fn chat_menu(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
     let i = m.cur();
     let flow = match m.proccess {
         0 => open(m, x),
+        10 if x.texts.volume.first() => {
+            m.select(0, 0, true, x);
+            keys(m, x, true)
+        }
         10 => {
             let old = m.lists[i].page;
             m.select(2, 0, true, x);
@@ -169,18 +177,19 @@ fn open(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
         return Flow::Done;
     }
     m.menu_status = 1;
+    let first = x.texts.volume.first();
+    let town = x.world.game.area == 0;
     let l = &mut m.lists[i];
-    l.disp = 9;
-    l.x = 12;
-    if x.world.game.area == 0 {
-        l.page_num = 2;
+    (l.disp, l.x) = if first && town { (7, 9) } else { (9, 12) };
+    if town {
         l.y = 2;
         l.my = 2;
         if l.select > l.my - 1 {
             l.select = l.my - 1;
         }
-        if l.page > l.page_num - 1 {
-            l.page = l.page_num - 1;
+        if !first {
+            l.page_num = 2;
+            l.page = l.page.min(l.page_num - 1);
         }
         l.dy = 0;
         m.exception_disp = 1;
@@ -194,13 +203,13 @@ fn open(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
         if l.select > l.my - 1 {
             l.select = l.my - 1;
         }
-        if l.page > l.page_num - 1 {
-            l.page = l.page_num - 1;
+        if !first {
+            l.page = l.page.min(l.page_num - 1);
         }
         m.exception_disp = 2;
         m.proccess = 20;
     }
-    if m.first_time != 0 {
+    if m.first_time != 0 && !first {
         for k in 1..3 {
             m.chat_mem[3 + k] = -1;
             if let Some(c) = &x.world.party[k] {
@@ -221,16 +230,18 @@ fn keys(m: &mut MenuCtrl, x: &mut Ctx, town: bool) -> Flow {
     let ok = !cancel && x.pushed_ok();
     if cancel {
         x.se(SE_BACK);
-        report_changes(m, x);
+        if !x.texts.volume.first() {
+            report_changes(m, x);
+        }
         return shut(m, x);
     }
     if !ok {
         return Flow::Done;
     }
     x.se(SE_OK);
-    let page = m.lists[i].page;
-    let sel = m.lists[i].select.max(0) as usize;
     let t = x.texts;
+    let page = if town && t.volume.first() { 0 } else { m.lists[i].page };
+    let sel = m.lists[i].select.max(0) as usize;
     let piece = |v: &Vec<Vec<u8>>, k: usize| v.get(k).cloned().unwrap_or_default();
     match (town, page) {
         (true, 0) => {
@@ -276,6 +287,7 @@ pub fn help(m: &mut MenuCtrl, x: &mut Ctx) {
         (2, 0) => sel,
         (2, 1) => sel + 8,
         (2, 2) => 16,
+        (1, _) if x.texts.volume.first() => sel + 14,
         (1, 0) => sel + 14,
         (1, 1) => 16,
         _ => 0,
@@ -295,20 +307,20 @@ fn row_text(m: &mut MenuCtrl, s: usize, text: Vec<u8>, colour: usize) {
     k.dy = piney_desktop::eef::from_int(s as i32 * 20 + 112);
     let rgba = [k.rgb[0], k.rgb[1], k.rgb[2], m.kanji_alpha as u8];
     let (dx, dy) = (k.dx, k.dy);
-    m.draws.push(Draw::Text { obj: Obj::Setting(s as u8), text, dx, dy, rgba, count: -1, kt: 0 });
+    m.draws.push(Draw::Text { obj: Obj::Setting(s as u8), text, dx, dy, rgba, count: -1, kt: Kt::SmallProportional });
     m.setting_send[s] = false;
 }
 
 /// A member's name as a row of its own kanji.
-fn member_row(m: &mut MenuCtrl, s: usize, name: &[u8]) {
+fn member_row(m: &mut MenuCtrl, x: &Ctx, s: usize, name: &[u8]) {
     let mut buf = Vec::new();
-    str_cat(&mut buf, name, 16);
+    push_slot(x.texts.volume, &mut buf, name);
     m.setting_text[s] = buf;
     let c = if m.reverse_head & (1 << s) != 0 { 0 } else { 7 };
     let k = &mut m.setting[s];
     k.set_colour(c);
     k.set_alpha(m.kanji_alpha);
-    set_clm(k, 16, 0, 0, 1);
+    slot_rows(k);
     k.dx = 53.0;
     k.dy = piney_desktop::eef::from_int(s as i32 * 20 + 112);
     k.make_packet(0);
@@ -326,6 +338,13 @@ pub fn chat_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
     let grey = |m: &MenuCtrl, bit: i32| if m.reverse_head & (1 << bit) != 0 { 0 } else { 7 };
     let members: Vec<Vec<u8>> = x.world.party[1..].iter().flatten().map(|c| c.name.clone()).collect();
     match m.exception_disp {
+        1 if t.volume.first() => {
+            let mut buf = Vec::new();
+            for k in 16..18 {
+                push_slot(t.volume, &mut buf, &piece(&t.chat_str, k));
+            }
+            extract_menu(m, buf);
+        }
         1 => {
             extract_menu(m, piece(&t.chat_tags, page + 1));
             match page {
@@ -337,7 +356,7 @@ pub fn chat_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
                 }
                 1 => {
                     for (s, name) in members.iter().enumerate() {
-                        member_row(m, s, name);
+                        member_row(m, x, s, name);
                     }
                 }
                 _ => {}
@@ -368,7 +387,7 @@ pub fn chat_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
                 }
                 2 => {
                     for (s, name) in members.iter().enumerate() {
-                        member_row(m, s, name);
+                        member_row(m, x, s, name);
                     }
                 }
                 _ => {}

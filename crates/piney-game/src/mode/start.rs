@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use piney_data::archive::Archive;
 use piney_data::save::SaveData;
-use piney_data::volume::Volume;
+use piney_data::volume::{Game, Volume};
 use piney_desktop::SaveState;
 use piney_event::host::{Host, StoryArea};
 use piney_event::vm::Vm;
@@ -43,11 +43,11 @@ pub const QUA_STORY: [i32; 14] = [301, 302, 303, 304, 305, 306, 307, 308, 309, 3
 
 /// The volume's story in its order.
 pub fn story(volume: Volume) -> &'static [i32] {
-    match volume {
-        Volume::Inf => &STORY,
-        Volume::Mut => &MUT_STORY,
-        Volume::Out => &OUT_STORY,
-        Volume::Qua => &QUA_STORY,
+    match volume.game() {
+        Game::Infection => &STORY,
+        Game::Mutation => &MUT_STORY,
+        Game::Outbreak => &OUT_STORY,
+        Game::Quarantine => &QUA_STORY,
     }
 }
 
@@ -189,20 +189,19 @@ const HACKS: [(i32, i16); 3] = [(18, 19), (25, 23), (30, 27)];
 /// level 1). The gates event `n` itself goes to (`goes`) are given the cores
 /// their `protect` row asks beyond those held (docs/engine/event-vm.md).
 fn fights(save: &mut SaveData, areas: &HashMap<i16, StoryArea>, story: &[i32], n: i32, goes: &[i16]) {
-    use piney_data::save::offset;
+    use piney_data::save::{bag, offset};
     use piney_event::ScriptSave;
-    let held = |save: &SaveData, id: i32| i32::from(save.u8(offset::IMP_ITEM_LIST + id as usize) as i8);
     for &e in story.iter().take_while(|&&e| e < n) {
         for &(_, area) in HACKS.iter().filter(|h| h.0 == e) {
             save.set_list_bit(offset::PROTECT_AREA, 5, i32::from(area));
             for (id, count) in areas.get(&area).map(|a| a.protect_items).unwrap_or_default() {
                 if count != 0 {
-                    save.del_item(0, 15, id as i16, count as i16);
+                    bag::del_item(save, 0, bag::IMPORTANT, id, count);
                 }
             }
         }
         for &(_, core) in DATA_BUGS.iter().filter(|d| d.0 == e) {
-            save.add_item(0, 15, core, 1);
+            bag::add_important(save, i32::from(core), 1);
         }
     }
     let hacked = |save: &SaveData, area: i16| {
@@ -217,9 +216,9 @@ fn fights(save: &mut SaveData, areas: &HashMap<i16, StoryArea>, story: &[i32], n
         }
         topped.push(area);
         for (id, count) in areas.get(&area).map(|a| a.protect_items).unwrap_or_default() {
-            let short = count - held(save, id);
+            let short = count - bag::get_item_num(save, 0, bag::IMPORTANT, id);
             if count != 0 && short > 0 {
-                save.add_item(0, 15, id as i16, short as i16);
+                bag::add_important(save, id, short);
             }
         }
     }

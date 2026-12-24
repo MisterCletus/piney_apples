@@ -17,7 +17,9 @@ use piney_data::tables::combat;
 use super::blur::Set;
 use super::systems::wave::Wave;
 use super::systems::{BossSystem, Hook, Others, Systems};
-use super::{Anm, BodyDraw, Boss, BossBase, Cx, EffKind, Figure, Fx, FxCall, Out, Output, PassMode, VF0, word};
+use super::{
+    AfterImageParams, Anm, BodyDraw, Boss, BossBase, Cx, EffKind, Figure, Fx, FxCall, Out, Output, PassMode, VF0, word,
+};
 use crate::camera::CamId;
 use crate::chara::AffectFunc;
 use crate::param::cond;
@@ -676,7 +678,7 @@ fn magic_damage(b: &mut BossBase, x: &mut Innis, mode: i32, cx: &mut Cx) -> bool
     if x.eny_int == 60 {
         cx.out(Out::Cinema(None));
         b.change_action(cx, act::NEUTRAL, 1, true);
-        b.unlock_player();
+        b.unlock_player(cx);
         b.cam_mode(cx, 6);
         return true;
     }
@@ -952,10 +954,21 @@ fn entry_flg(x: &mut Innis) {
     }
 }
 
+/// Her `m_eai` (the constructor, 0x004948c0): a dark green, half
+/// transparent, by -1/50.
+const IMAGE: AfterImageParams = AfterImageParams {
+    color: 0x0018_7500,
+    color_alpha: 0x41f0_0000,
+    max_frame: 0x42a0_0000,
+    transparency: 0x3f00_0000,
+    trans_spd: 0xbca3_d70a,
+    ..AfterImageParams::PLAIN
+};
+
 /// `EntryAfterImage(&t)` when `AFcou` is `at`.
 fn after_image(x: &Innis, at: i32, cx: &mut Cx) {
     if x.af_cou == at {
-        cx.out(Out::AfterImage);
+        cx.after_image(IMAGE);
     }
 }
 
@@ -1080,7 +1093,7 @@ fn switch_action_pattern(b: &mut BossBase, x: &mut Innis, pattern: i32, cx: &mut
             entry_flg(x);
             cx.out(Out::Blur(Set::Abgr(x.default_argb)));
             reset_data(b, x, cx);
-            b.unlock_player();
+            b.unlock_player(cx);
         }
         29 => {
             x.no = match x.now_mode {
@@ -1424,7 +1437,7 @@ fn skill_attack(b: &mut BossBase, x: &mut Innis, cx: &mut Cx) {
     let me = cx.me;
     let target = cx.scene.chars[me].target_char;
     if !cx.valid(target) {
-        b.unlock_player();
+        b.unlock_player(cx);
         reset_data(b, x, cx);
         b.entry_cmnd_target(cx);
         cx.out(Out::CursorOff(false));
@@ -1437,7 +1450,7 @@ fn skill_attack(b: &mut BossBase, x: &mut Innis, cx: &mut Cx) {
         cx.out(Out::Blur(Set::Abgr(x.default_argb)));
         b.cam_mode(cx, 6);
         b.with_cam(|c| c.xrot = 0);
-        b.unlock_player();
+        b.unlock_player(cx);
         reset_data(b, x, cx);
         b.entry_cmnd_target(cx);
         cx.out(Out::CursorOff(false));
@@ -1912,11 +1925,11 @@ fn action(b: &mut BossBase, x: &mut Innis, wave: &mut Anm, ims: &mut Images, cx:
                         cx.affect(tp, 13, 0);
                     }
                     b.change_action(cx, act::NEUTRAL, 1, true);
-                    b.unlock_player();
+                    b.unlock_player(cx);
                 }
                 5 => {
                     x.ex_spin_back_flg = 0;
-                    b.unlock_player();
+                    b.unlock_player(cx);
                     b.change_action(cx, act::NEUTRAL, 1, true);
                 }
                 _ => {}
@@ -2030,7 +2043,7 @@ fn images(b: &mut BossBase, x: &mut Innis, ims: &mut Images, cx: &mut Cx) {
     if !done {
         return;
     }
-    b.unlock_player();
+    b.unlock_player(cx);
     b.cam_mode(cx, 6);
     b.act_proccess = 0;
     x.cou = 0;

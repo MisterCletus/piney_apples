@@ -26,7 +26,7 @@ use super::kyvia::fabs;
 use super::systems::wave::Wave;
 use super::systems::{BossSystem, Hook, Others, Systems};
 use super::{
-    BaseActs, Boss, BossBase, Cx, EffKind, Fade, Fx, LoopOp, Out, Output, PassMode, Patterns, VF0,
+    AfterImageParams, BaseActs, Boss, BossBase, Cx, EffKind, Fade, Fx, LoopOp, Out, Output, PassMode, Patterns, VF0,
     base_exec_pattern_index, word,
 };
 use crate::boss::Part;
@@ -1021,7 +1021,7 @@ fn on_chase(b: &mut BossBase, x: &mut Magus, cx: &mut Cx) {
         }
         1 => {
             if c & 3 == 3 {
-                cx.out(Out::AfterImage);
+                cx.after_image(AfterImageParams::PLAIN);
                 if c == 6 {
                     cx.se3d(57);
                 }
@@ -1126,7 +1126,7 @@ fn on_drain_atk(b: &mut BossBase, x: &mut Magus, cx: &mut Cx) {
             {
                 cx.affect(tp, 13, 0);
             }
-            b.unlock_player();
+            b.unlock_player(cx);
             change_action(b, x, cx, act::NEUTRAL, 3, true);
         }
         _ => {}
@@ -1186,7 +1186,7 @@ fn on_cast(b: &mut BossBase, x: &mut Magus, cx: &mut Cx) {
         3 if c == 15 => {
             b.entry_cmnd_target(cx);
             cx.cursor(false);
-            b.unlock_player();
+            b.unlock_player(cx);
             cx.cams().change(CamId::Field);
             x.change_next_pattern(b, cx);
         }
@@ -1358,7 +1358,7 @@ fn on_dash(b: &mut BossBase, x: &mut Magus, cx: &mut Cx) {
                 cx.se3d(229);
             }
             if b.act_count & 3 == 3 {
-                cx.out(Out::AfterImage);
+                cx.after_image(AfterImageParams::PLAIN);
                 if b.act_count == 6 {
                     cx.se3d(57);
                 }
@@ -1486,7 +1486,7 @@ fn on_to_centre(b: &mut BossBase, x: &mut Magus, cx: &mut Cx) {
             let c = b.act_count;
             b.act_count += 1;
             if c & 3 == 0 {
-                cx.out(Out::AfterImage);
+                cx.after_image(AfterImageParams::ENTRY);
             }
             let from = super::w2p(cx, x.act_pos);
             if !ee::le(super::dist(cx, from, cx.scene.chars[me].pos_p), 0x44bb_8000) {
@@ -1753,7 +1753,7 @@ fn on_laser(b: &mut BossBase, x: &mut Magus, l: &mut Laser, cx: &mut Cx) {
             cx.scene.chars[me].pos[2] = 0;
             x.cam_id = 1;
             cx.cams().change(CamId::Field);
-            b.unlock_player();
+            b.unlock_player(cx);
             b.entry_cmnd_target(cx);
             cx.cursor(false);
             change_action(b, x, cx, act::NEUTRAL, 3, true);
@@ -1881,7 +1881,7 @@ fn on_fall(b: &mut BossBase, x: &mut Magus, ls: &mut Leaves, cx: &mut Cx) {
         2 => {
             cx.cams().change(CamId::Field);
             x.cam_id = 1;
-            b.unlock_player();
+            b.unlock_player(cx);
             b.entry_cmnd_target(cx);
             cx.cursor(false);
             cx.scene.chars[me].pos[2] = 0;

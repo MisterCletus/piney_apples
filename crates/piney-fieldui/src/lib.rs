@@ -39,7 +39,7 @@ use piney_input::Pad;
 use piney_render::Frame;
 
 pub use ctrl::{MenuCtrl, MenuGlobals};
-pub use world::{CharInfo, Game, World};
+pub use world::{CharInfo, Game, Marks, World};
 
 use crate::menus::talk::SpcItem;
 use crate::render::Textures;
@@ -332,6 +332,9 @@ pub struct FieldUi {
     setup_on: bool,
     /// `ccThDfComp`, while it runs.
     df_comp: Option<dfcomp::DfComp>,
+    /// `ccThGameCtrl` closed the menu this frame
+    /// ([`FieldUi::close_menu_from_ctrl`]).
+    ctrl_disp: bool,
 }
 
 impl FieldUi {
@@ -370,6 +373,7 @@ impl FieldUi {
             setup,
             setup_on: false,
             df_comp: None,
+            ctrl_disp: false,
         }
     }
 
@@ -469,7 +473,12 @@ impl FieldUi {
             target: world.target.clone(),
             target_prev: world.target_prev.clone(),
         };
-        self.draws = self.ctrl.frame(&mut x);
+        self.draws = Vec::new();
+        if std::mem::take(&mut self.ctrl_disp) {
+            disp::disp(&mut self.ctrl, &mut x);
+            self.draws = std::mem::take(&mut self.ctrl.draws);
+        }
+        self.draws.extend(self.ctrl.frame(&mut x));
         // ccThBook (35) after ccThMenu (34): its sends behind the menu's.
         if let Some(mut b) = self.ctrl.book.take() {
             let draws = b.frame(&mut self.ctrl, &mut x);
@@ -497,7 +506,7 @@ impl FieldUi {
     /// opened; `area` is `game+0x14` (1 a field, 2 a dungeon), with the
     /// field type and `game.dungeon` ([`dfcomp`]).
     pub fn df_comp(&mut self, area: i32, field_type: i32, dungeon: i32) {
-        self.df_comp = Some(dfcomp::DfComp::new(area, field_type, dungeon));
+        self.df_comp = Some(dfcomp::DfComp::new(self.texts.volume, area, field_type, dungeon));
     }
 
     /// Whether `ccThDfComp` runs.
@@ -527,6 +536,15 @@ impl FieldUi {
     /// `ccChatMsg::CloseChat()`: every balloon down.
     pub fn close_chat(&mut self) {
         self.ctrl.chat.close();
+    }
+
+    /// `ccMenuCtrl::CloseMenu()` as `ccThGameCtrl` calls it for the game
+    /// over, the menus not still: the window and the background closing, and
+    /// this frame's `Disp` once more, ahead of the menu task's.
+    pub fn close_menu_from_ctrl(&mut self) {
+        let c = &mut self.ctrl;
+        (c.menu_next, c.menu_status, c.bg_status) = (-1, 3, 3);
+        self.ctrl_disp = true;
     }
 
     /// `ccSpcShoutOperationName()` (gcmn 0x005a17e0): the leader (`who`)
@@ -727,23 +745,16 @@ impl FieldUi {
         Some(f)
     }
 
-    /// `Host::announce`: `ccEvent::DispInfo`'s window (the event plays sound
-    /// 74 itself). `member_name` is `spcParam[pc].base.name`.
-    pub fn announce(&mut self, a: piney_event::host::Announce, member_name: &[u8], save: &SaveState) {
-        let lines = message::announce_lines(a, member_name, &self.texts.announce);
+    /// `ccEvent::DispInfo`'s window with the lines `Execute` composed (at
+    /// most four; the event plays the sound itself), over the set-up's
+    /// screen while it runs.
+    pub fn announce_lines(&mut self, lines: &[Vec<u8>], save: &SaveState) {
         if self.setup_on {
             self.setup.update(save);
-            let refs: Vec<&[u8]> = lines.iter().map(|l| l.as_deref().unwrap_or(&[])).collect();
+            let refs: Vec<&[u8]> = (0..4).map(|i| lines.get(i).map_or(&[][..], Vec::as_slice)).collect();
             self.setup.open_message(piney_desktop::event::message::MessageKind::Info, 0, None, &refs);
             return;
         }
-        let l = |i: usize| lines[i].as_deref();
-        self.ctrl.msg.change_info([l(0), l(1), l(2), l(3)], &save.names());
-    }
-
-    /// `ccEvent::DispInfo`'s window with the lines `Execute` composed (a
-    /// gate address or a desktop item; at most four).
-    pub fn announce_lines(&mut self, lines: &[Vec<u8>], save: &SaveState) {
         let l = |i: usize| lines.get(i).map(Vec::as_slice);
         self.ctrl.msg.change_info([l(0), l(1), l(2), l(3)], &save.names());
     }

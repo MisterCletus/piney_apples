@@ -305,7 +305,6 @@ fn main() {
                     &mut gens,
                     &save,
                     &spawn,
-                    true,
                     KiteBody { body: kite.clone(), swaps: Vec::new() },
                     &mut hits,
                 );
@@ -434,6 +433,7 @@ fn main() {
                         map2d_info: [0; 3],
                         path_map: false,
                         effect_sw: true,
+                        tint: true,
                         spcs: Some(&mut r.spcs),
                         blur: &mut r.blur,
                         spc: &mut r.spc,
@@ -492,7 +492,7 @@ fn main() {
                         }
                         true
                     }
-                    Req::Add(code) => spcs.party_add(code.into(), chars) >= 0,
+                    Req::Add(code) => spcs.party_add(volume, code.into(), chars) >= 0,
                     Req::Talk { code, on, deg } => match chars.spc(i32::from(code)).and_then(|c| c.ai) {
                         Some(ai) => {
                             ai.talk_flag = on;

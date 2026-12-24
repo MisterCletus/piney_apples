@@ -365,6 +365,9 @@ impl MotionWorld for ScriptWorld {
             Call::WeaponNote { note, .. } => format!("[\"weaponNote\",{},{},{}]", me, note.event, note.param),
             Call::WeaponCtrl(_) => format!("[\"weaponCtrl\",{me}]"),
             Call::DustCtrl { flag, .. } => format!("[\"dustCtrl\",{me},{flag}]"),
+            Call::GenerateDust(at) => {
+                format!("[\"dustOf\",{me},{},{}]", at.n, at.info.map_or(0, info_va))
+            }
             Call::DrawSecond { matrix, alpha } => {
                 let m = list(matrix.iter().flatten());
                 format!("[\"drawSecond\",{},{},{}]", me, &m[1..m.len() - 1], alpha)
@@ -1624,7 +1627,7 @@ fn spawn_request(t_: &Tables, st: &SpawnTables, line: &str) -> Result<String, Er
             let markers = marks.markers(&game);
             run(t_, st, &mut s, &mut out, |c, cx, seam| {
                 for e in mcs.iter().filter(|e| e[0] != -1) {
-                    if let Some(mut ep) = entry::event_magic_circle(*e, &markers, &game) {
+                    if let Some(mut ep) = entry::event_magic_circle(*e, &markers, &game, crate::probe_volume()) {
                         c.entry_object(cx, seam, &mut ep);
                     }
                 }
@@ -1632,7 +1635,7 @@ fn spawn_request(t_: &Tables, st: &SpawnTables, line: &str) -> Result<String, Er
         }
         Op::Evenemy(Rec(marks), e) => {
             let game = s.game;
-            let (mut ep, n) = entry::event_enemy(e, &marks.markers(&game), &game);
+            let (mut ep, n) = entry::event_enemy(e, &marks.markers(&game), &game, crate::probe_volume());
             run(t_, st, &mut s, &mut out, |c, cx, seam| {
                 c.entry_object_n(cx, seam, &mut ep, n);
             });

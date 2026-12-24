@@ -131,6 +131,13 @@ impl Disc for Assets {
 }
 
 impl Assets {
+    /// The row of the disc's `particleCcsAnmTbl` that holds America's
+    /// texture `n` (the numbers the code uses; the generators' and the
+    /// particles' own rows hold the disc's).
+    pub fn texture(&self, n: i32) -> i32 {
+        self.volume.own_texture(n)
+    }
+
     /// The volume's effect files and tables, held by key.
     pub fn read(archive: &Archive, volume: Volume) -> Result<Keyed<Assets>> {
         let key = AssetsKey { volume, added: Vec::new() };

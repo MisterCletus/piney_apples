@@ -5,7 +5,7 @@ use super::Row;
 use piney_render::{Gpu, Renderer};
 
 const PAIRS: usize = wgpu::QUERY_SET_MAX_QUERIES as usize / 2;
-const FRAMES: usize = 60 * 180 + 4;
+const FRAMES: usize = 60 * 360 + 4;
 pub(super) struct Timings {
     gpu: Gpu,
     sets: Vec<wgpu::QuerySet>,

@@ -15,10 +15,12 @@ use piney_desktop::eef::from_int;
 use crate::Request;
 use crate::ctrl::{Cont, Ctx, Flow, MenuCtrl, SE_BACK, SE_MOVE};
 use crate::menus::personal;
-use crate::menus::system::{extract_menu, push_msg_requests, str_cat};
-use crate::spr::{Spr, font_type, make_num, set_clm};
+use crate::menus::system::{extract_menu, push_msg_requests};
+use crate::menus::{about, about_some};
+use crate::spr::{Spr, font_type, make_num, slot_rows};
 use crate::talk::{self, Base, MenuTail, TalkReq, Then};
 use crate::window::{SelectBox, disp_line_h, disp_square, disp_square_sb, set_type};
+use piney_desktop::draw::kanji::slots::push_slot;
 
 /// gcmn's literal "STATUS" (`@15433`).
 pub const STR_STATUS: &[u8] = b"STATUS";
@@ -217,12 +219,12 @@ pub fn breeder_menu(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
             let first = m.lists[i].items.first().copied().unwrap_or(-1);
             let name = m.lists.get(first.max(0) as usize).map(|l| l.name.clone()).unwrap_or_default();
             let mut buf = Vec::new();
-            str_cat(&mut buf, &name, 16);
+            push_slot(x.texts.volume, &mut buf, &name);
             let t = &x.texts.talk.breeder;
             let race = race_offered(m, x);
             let rows = if race { &t.race_rows[..] } else { &t.breeder_rows[..] };
             for r in rows {
-                str_cat(&mut buf, r, 16);
+                push_slot(x.texts.volume, &mut buf, r);
             }
             // From Mutation on the list's rows are set: Talk and two or three.
             if x.texts.volume.later() {
@@ -264,9 +266,11 @@ pub fn breeder_menu(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
             affect_target(x, 15);
             let base = talk::target_base(m, x).unwrap_or_default();
             // `breedTeachMsgTbl[3]` in town 1, `breedTeachMsgTbl2[3]`
-            // elsewhere: the "About" pages' records.
+            // elsewhere (Japan's Vol. 1 has the first alone): the "About"
+            // pages' records.
             let t = fieldui::of(x.texts.volume);
-            let tbl = if x.world.game.town == 1 { t.breed_teach_va } else { t.breed_teach2_va };
+            let tbl =
+                if x.world.game.town == 1 || x.texts.volume.first() { t.breed_teach_va } else { t.breed_teach2_va };
             let sel = i32::from(m.lists[i].select);
             let rec = x.texts.talk.word(tbl.wrapping_add((4 * (sel - 1)) as u32));
             talk::open_record(m, x, rec, &base.name, -1, -1);
@@ -379,7 +383,7 @@ pub fn rankings_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
     let h = &mut m.setting[0];
     h.set_colour(7);
     h.set_alpha(a);
-    set_clm(h, 16, 0, 0, 1);
+    slot_rows(h);
     for (k, y) in [112.0, 160.0, 224.0, 288.0].into_iter().enumerate() {
         (h.dx, h.dy) = (95.0, y);
         h.make_packet(k as i32);
@@ -399,14 +403,14 @@ pub fn rankings_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
             (time, row) => (x.save.save.name().to_vec(), row, time),
         };
         let mut buf = Vec::new();
-        str_cat(&mut buf, &name, 16);
+        push_slot(x.texts.volume, &mut buf, &name);
         let npc = usize::try_from(row).ok().and_then(|n| x.texts.npc_names.get(n)).cloned().unwrap_or_default();
-        str_cat(&mut buf, &npc, 16);
+        push_slot(x.texts.volume, &mut buf, &npc);
         m.setting_text[r + 1] = buf;
         let k = &mut m.setting[r + 1];
         k.set_colour(7);
         k.set_alpha(a);
-        set_clm(k, 16, 0, 0, 1);
+        slot_rows(k);
         let time = race_time(i32::from(time));
         rank_row(k, &mut m.font, y, time);
         // Menu 88's result (`exceptionDisp` 2): the race's new rank drawn
@@ -473,6 +477,14 @@ fn back(m: &mut MenuCtrl, x: &mut Ctx) {
     m.proccess = 0;
     m.wait_count = 0;
     m.init_cursors();
+}
+
+/// The scene dimmed behind an info window, its tasks asleep.
+fn dim(m: &mut MenuCtrl, x: &mut Ctx) {
+    m.bg_status = 1;
+    if m.still == 0 {
+        talk::sleep_all(m, x);
+    }
 }
 
 /// The count (`waitCount`, 1 .. `most`), as the shops'.
@@ -600,12 +612,9 @@ pub fn breeding_menu(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
             }
         }
         3 if m.menu_status == 0 => {
-            let t = &x.texts.talk.breeder;
-            let mut s = t.help[0].clone();
-            s.extend(piney_desktop::draw::kanji::dec2sjis(i32::from(m.wait_count), 16, 0));
-            s.extend_from_slice(&x.texts.talk.talk.green);
-            s.extend(x.texts.items.item_name(m.item_num >> 16, m.item_num & 0xffff));
-            s.extend_from_slice(&x.texts.talk.talk.end);
+            let item = (m.item_num >> 16, m.item_num & 0xffff);
+            let help = &x.texts.talk.breeder.help;
+            let s = about_some(x, help, i32::from(m.wait_count), item, &x.texts.talk.talk.end);
             open_info(m, x, &s, None);
             let d = x.texts.dialog_default.clone();
             extract_menu(m, d);
@@ -660,7 +669,10 @@ pub fn breeding_menu(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
                 match m.wait_count {
                     // `pgEvoMsg[2]`: the two records of a Grunty growing up.
                     0 => record_nameless(m, x, fieldui::of(x.texts.volume).pg_evo_msg_va, false),
-                    60 => record_nameless(m, x, fieldui::of(x.texts.volume).pg_evo_msg_va + 12, true),
+                    60 => {
+                        let changed = !x.texts.volume.first();
+                        record_nameless(m, x, fieldui::of(x.texts.volume).pg_evo_msg_va + 12, changed);
+                    }
                     120 => m.msg.close(),
                     _ => {}
                 }
@@ -694,11 +706,10 @@ pub fn breeding_menu(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
                 } else if bitem::get_item_num(&x.save.save, 0, FOOD_CAT, PG_GIFT) > 0 {
                     m.proccess = 20;
                 } else {
-                    m.bg_status = 1;
-                    if m.still == 0 {
-                        talk::sleep_all(m, x);
+                    if !x.texts.volume.first() {
+                        dim(m, x);
+                        m.wait_count = 0;
                     }
-                    m.wait_count = 0;
                     m.proccess += 2;
                 }
                 talk::req(x, TalkReq::GruntyGrowth { target: pg.handle, growth: 4 });
@@ -710,14 +721,18 @@ pub fn breeding_menu(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
             }
         }
         14 => {
+            // Nine frames after the scene dims, on Japan's Vol. 1 as it
+            // does.
             let w = m.wait_count;
-            m.wait_count += 1;
-            if w >= 9 {
+            if x.texts.volume.first() {
+                dim(m, x);
+            } else {
+                m.wait_count += 1;
+            }
+            if w >= 9 || x.texts.volume.first() {
                 let t = x.texts.talk.breeder.clone();
-                let mut s = t.get_item[0].clone();
-                s.extend_from_slice(&x.texts.gi_green);
-                s.extend(x.texts.items.item_name(FOOD_CAT, PG_GIFT));
-                s.extend_from_slice(&x.texts.gi_bang);
+                let name = x.texts.items.item_name(FOOD_CAT, PG_GIFT);
+                let s = about(x, &t.get_item[0], &name, &x.texts.gi_bang);
                 open_info(m, x, &s, Some(&t.get_item[1]));
                 let order = x.texts.talk.shop.order;
                 bitem::add_item(&mut x.save.save, &order, 0, FOOD_CAT, PG_GIFT, 1);
@@ -810,7 +825,7 @@ pub fn breeding_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
     m.font.set_colour(c);
     m.win.set_alpha(a);
     m.kanji.set_alpha(a);
-    set_clm(&mut m.kanji, 16, 0, 0, 1);
+    slot_rows(&mut m.kanji);
     m.font.set_alpha(a);
     font_type(&mut m.font, 1);
     m.win.dx = 39.0;
@@ -831,7 +846,7 @@ pub fn breeding_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
             continue;
         }
         if seen >= i32::from(l.dy) {
-            str_cat(&mut buf, &x.texts.items.item_name(FOOD_CAT, k), 16);
+            push_slot(x.texts.volume, &mut buf, &x.texts.items.item_name(FOOD_CAT, k));
             let y = row * 20 + 52;
             if row == i32::from(l.select) - i32::from(l.dy) {
                 let df = if m.exception_disp == 2 { 2 } else { 3 };
@@ -862,7 +877,7 @@ pub fn breeding_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
     let s0 = &mut m.setting[0];
     s0.set_colour(7);
     s0.set_alpha(a);
-    set_clm(s0, 16, 0, 0, 1);
+    slot_rows(s0);
     m.setting_text[0] = x.texts.talk.breeder.status_rows.clone();
     for k in 0..6 {
         let s0 = &mut m.setting[0];
@@ -924,7 +939,7 @@ mod tests {
     use crate::spr::Obj;
 
     fn text(n: i32, v: i32) -> Vec<u8> {
-        let mut s = Spr::new(Obj::MenuFont, 4);
+        let mut s = Spr::new(piney_data::volume::Volume::Inf, Obj::MenuFont, 4);
         make_signed_num(&mut s, n, v);
         s.queue[0].text.clone().unwrap_or_default()
     }

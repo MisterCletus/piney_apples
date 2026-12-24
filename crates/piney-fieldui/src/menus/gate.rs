@@ -5,7 +5,8 @@
 //! `GtTownMenuDisp`. Every page picks three words, shows the area they make
 //! (`SimGenerateCode`), and on "Warp" runs the same code: the area check,
 //! the gate hack (62) for a protected story area, else the party's leave
-//! and the area change. The steps are in docs/engine/field-ui.md.
+//! and the area change. The steps are in docs/engine/field-ui.md, what
+//! Vol. 1 of Japan does otherwise in docs/engine/japanese-vol1.md.
 
 use piney_desktop::eef::{add, div, from_int, mul};
 
@@ -13,10 +14,12 @@ use crate::Request;
 use crate::ctrl::{After, Cont, Ctx, Draw, Flow, MenuCtrl, SE_BACK, SE_OK};
 use crate::items::EVENT_STATUS;
 use crate::menus::check_operate;
-use crate::menus::system::{extract_menu, item_rows, push_msg_requests, str_cat};
-use crate::spr::{Grid, Obj, font_type, make_num, set_clm};
+use crate::menus::system::{extract_menu, item_rows, push_msg_requests};
+use crate::spr::{Grid, Obj, font_type, make_num, slot_rows};
 use crate::window::{SelectBox, disp_square, disp_square_sb, set_type};
 use crate::words::{UNSET, Word, field_attr};
+use piney_desktop::draw::kanji::Kt;
+use piney_desktop::draw::kanji::slots::push_slot;
 
 /// The save's gate lists (`ccSaveData`).
 pub const TOWN_MOVE_FLAG: usize = 0x2234;
@@ -125,6 +128,14 @@ fn generate(m: &mut MenuCtrl, x: &mut Ctx, ids: [i32; 3]) {
 
 fn temp3(m: &MenuCtrl) -> [i32; 3] {
     [m.temp[0], m.temp[1], m.temp[2]]
+}
+
+/// The address asked about: "Go to" and the address, the other way round in
+/// Japanese.
+fn ask(m: &mut MenuCtrl, x: &Ctx, ids: [i32; 3], open: bool) {
+    let (head, text) = (&x.texts.gt_menu_info, &address(x, ids));
+    let (l0, l1) = x.texts.volume.region().pick((head, text), (text, head));
+    info(m, x, [Some(l0), Some(l1)], open);
 }
 
 /// `ChangeInfo(l0, l1)` / `OpenInfo(...)` at (39, 444).
@@ -334,7 +345,7 @@ pub fn gate_menu(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
                 x.req.push(Request::Affect { target: t.handle, kind: 11 });
                 x.req.push(Request::Flash);
             }
-            let rows = item_rows(m);
+            let rows = item_rows(m, x);
             extract_menu(m, rows);
             if order_list(x).is_empty() {
                 m.reverse_head |= 4;
@@ -427,9 +438,7 @@ pub fn random_menu(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
             m.exception_disp = 4;
             m.lists[i].y = 2;
             m.lists[i].select = 0;
-            let text = address(x, temp3(m));
-            let head = x.texts.gt_menu_info.clone();
-            info(m, x, [Some(&head), Some(&text)], true);
+            ask(m, x, temp3(m), true);
             generate(m, x, temp3(m));
             m.proccess += 1;
         }
@@ -472,6 +481,13 @@ pub fn random_menu(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
 
 // --- New Keyword (58) ---------------------------------------------------------------
 
+/// The words fade in again on a new step, but not on Vol. 1 of Japan.
+fn fade_words(m: &mut MenuCtrl) {
+    if !m.volume.first() {
+        m.kanji_alpha = -24;
+    }
+}
+
 /// A part's list: the rows (`my`) and the cursor on the word kept.
 fn open_part(m: &mut MenuCtrl, x: &Ctx, part: usize, excp: i16) {
     let i = m.cur();
@@ -479,7 +495,7 @@ fn open_part(m: &mut MenuCtrl, x: &Ctx, part: usize, excp: i16) {
     info(m, x, [Some(&h[0]), Some(&h[1])], false);
     m.menu_status = 1;
     m.exception_disp = excp;
-    m.kanji_alpha = -24;
+    fade_words(m);
     let l = &mut m.lists[i];
     l.index = part as i16;
     l.y = 8;
@@ -533,7 +549,7 @@ pub fn new_menu(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
             m.select_scr(0, 0, 0, x);
             if x.pushed_cancel() {
                 x.se(SE_BACK);
-                m.kanji_alpha = -24;
+                fade_words(m);
                 m.init_cursors();
                 match m.proccess {
                     2 => {
@@ -545,21 +561,19 @@ pub fn new_menu(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
                 }
             } else if x.pushed_ok() {
                 x.se(SE_OK);
-                m.kanji_alpha = -24;
+                fade_words(m);
                 m.init_cursors();
                 pick_part(m, x);
                 m.proccess += 1;
             }
         }
         7 => {
-            let text = address(x, temp3(m));
-            let head = x.texts.gt_menu_info.clone();
-            info(m, x, [Some(&head), Some(&text)], false);
+            ask(m, x, temp3(m), false);
             m.menu_status = 1;
             m.exception_disp = 4;
             // From Mutation on the words fade in again (MUT gcmn 0x0057e0f8).
-            if x.texts.words.volume > 1 {
-                m.kanji_alpha = -24;
+            if x.texts.words.volume.later() {
+                fade_words(m);
             }
             m.lists[i].y = 2;
             m.lists[i].select = 0;
@@ -570,14 +584,14 @@ pub fn new_menu(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
             m.select(0, 0, false, x);
             if x.pushed_cancel() {
                 x.se(SE_BACK);
-                m.kanji_alpha = -24;
+                fade_words(m);
                 m.init_cursors();
                 m.proccess = 5;
             } else if x.pushed_ok() {
                 x.se(SE_OK);
                 // As on cancel, from Mutation on (MUT gcmn 0x0057e1ec).
-                if x.texts.words.volume > 1 {
-                    m.kanji_alpha = -24;
+                if x.texts.words.volume.later() {
+                    fade_words(m);
                 }
                 m.init_cursors();
                 m.proccess = if m.lists[i].select == 0 { m.proccess + 1 } else { 5 };
@@ -591,13 +605,10 @@ pub fn new_menu(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
             if leave(m, x) {
                 let ev = m.generated.event;
                 let ids = temp3(m);
-                if ev == 0
-                    || (36..39).contains(&ev)
-                    || (68..71).contains(&ev)
-                    || (92..100).contains(&ev)
-                    || ev == 118
-                    || ev == 119
-                {
+                // Story areas that may be visited again; Vol. 1 of Japan
+                // keeps none.
+                let again = !m.volume.first() && matches!(ev, 36..39 | 68..71 | 92..100 | 118 | 119);
+                if ev == 0 || again {
                     set_gate_record(x, ids[0] * 1_000_000 + ids[1] * 1000 + ids[2]);
                 }
                 count_area(x);
@@ -646,8 +657,13 @@ fn list_open(m: &mut MenuCtrl, x: &Ctx, n: usize, cursors: bool) {
             }
         }
         1 => {
+            let wide = match (m.volume.first(), m.menu) {
+                (false, _) => 23,
+                (true, 59) => 17,
+                (true, _) => 16,
+            };
             let l = &mut m.lists[i];
-            l.x = 23;
+            l.x = wide;
             l.select = l.index;
             l.y = (n as i16).min(8);
             l.disp = 4;
@@ -671,9 +687,7 @@ fn list_confirm(m: &mut MenuCtrl, x: &mut Ctx, ids: [i32; 3]) {
     m.lists[i].y = 2;
     m.lists[i].select = 0;
     m.init_cursors();
-    let text = address(x, ids);
-    let head = x.texts.gt_menu_info.clone();
-    info(m, x, [Some(&head), Some(&text)], true);
+    ask(m, x, ids, true);
     generate(m, x, ids);
     m.proccess += 1;
 }
@@ -839,7 +853,7 @@ pub fn town_menu(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
             let mut buf = Vec::new();
             for &t in &ts {
                 let s = x.texts.gt_town_str.get(t as usize).cloned().unwrap_or_default();
-                str_cat(&mut buf, &s, 16);
+                push_slot(x.texts.volume, &mut buf, &s);
             }
             m.lists[i].y = ts.len() as i16;
             if ts.is_empty() {
@@ -886,10 +900,14 @@ pub fn town_menu(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
             l.select = 0;
             let d = x.texts.dialog_default.clone();
             extract_menu(m, d);
-            let mut text = x.texts.gt_menu_info.clone();
-            let t = m.lists[i].index.max(0) as usize;
-            text.extend_from_slice(&x.texts.gt_town_str.get(t).cloned().unwrap_or_default());
-            text.extend_from_slice(&x.texts.gt_dot);
+            let town = x.texts.gt_town_str.get(m.lists[i].index.max(0) as usize).cloned().unwrap_or_default();
+            let head = &x.texts.gt_menu_info;
+            let text = x
+                .texts
+                .volume
+                .region()
+                .pick([&head[..], &town[..], &x.texts.gt_dot[..]], [&town[..], &head[..], &[][..]])
+                .concat();
             m.open_info(x, [Some(&text), None, None, None]);
             m.init_cursors();
             m.proccess += 1;
@@ -929,7 +947,7 @@ pub fn town_menu(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
                 // From Mutation on (MUT gcmn 0x0058499c, QUA 0x0047305c):
                 // town 4 while `eventStatus[51]` is set is town 5
                 // (Quarantine's town06, event 301's).
-                if x.texts.words.volume > 1
+                if x.texts.words.volume.later()
                     && m.lists[i].index == 4
                     && x.save.save.u8(piney_data::save::offset::EVENT_STATUS + 51) != 0
                 {
@@ -963,7 +981,7 @@ fn word_text(x: &Ctx, id: i32) -> Option<Vec<u8>> {
 }
 
 /// `ccKanji::Disp(settingKanji[s], text, count)`: drawn at once.
-fn setting_text(m: &mut MenuCtrl, s: usize, text: Vec<u8>, count: i32, kt: i32, pos: (f32, f32), alpha: i32) {
+fn setting_text(m: &mut MenuCtrl, s: usize, text: Vec<u8>, count: i32, kt: Kt, pos: (f32, f32), alpha: i32) {
     let k = &mut m.setting[s];
     k.set_colour(7);
     k.set_alpha(alpha);
@@ -1012,12 +1030,16 @@ fn frame_box(m: &mut MenuCtrl, x0: i32, y0: i32, mid: f32, tall: f32, right: f32
     w.make_packet(7);
 }
 
-/// `GtNewMenuDisp` (gcmn 0x0055f430): the keyword screen.
+/// `GtNewMenuDisp` (gcmn 0x0055f430): the keyword screen. On Vol. 1 of
+/// Japan the words stay as solid as the windows, the address is in large
+/// letters and the enemies' level is looked up every frame.
 pub fn new_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
     let i = m.cur();
-    let fp = if m.menu == 79 { 16 } else { 32 };
+    let first = m.volume.first();
+    let fp = if m.menu == 79 && !first { 16 } else { 32 };
     let t = x.texts;
     let alpha = m.alpha;
+    let ka = if first { alpha } else { m.kanji_alpha };
     m.win.set_colour(7);
     m.win.set_alpha(alpha);
     m.win.dx = 39.0;
@@ -1034,13 +1056,13 @@ pub fn new_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
         } else {
             disp_square(&mut m.win, 8, 8, Some(&t.gt_word));
         }
-        set_clm(&mut m.kanji, 16, 0, 0, 1);
+        slot_rows(&mut m.kanji);
         let mut buf = Vec::new();
         let (mut n, mut row) = (0i32, 0i32);
         for id in part_words(x, i32::from(l.index)) {
             if n >= i32::from(l.dy) {
                 if let Some(w) = t.words.word(id) {
-                    str_cat(&mut buf, &w.text, 16);
+                    push_slot(x.texts.volume, &mut buf, &w.text);
                 }
                 let y = from_int(s3 + 16 + row * 20);
                 if i32::from(l.select) == n {
@@ -1054,7 +1076,7 @@ pub fn new_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
                 }
                 let c = if m.reverse_head & (1 << row) != 0 { 0 } else { 7 };
                 m.kanji.set_colour(c);
-                m.kanji.set_alpha(m.kanji_alpha);
+                m.kanji.set_alpha(ka);
                 m.kanji.dx = 53.0;
                 m.kanji.dy = y;
                 m.kanji.make_packet(row);
@@ -1075,14 +1097,15 @@ pub fn new_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
             buf.extend_from_slice(&piece(k));
         }
         buf.extend_from_slice(&piece(attr + 4));
-        str_cat(&mut buf, &t.gt_area_info, 16);
-        set_clm(&mut m.kanji, 16, 0, 0, 1);
+        if !first {
+            push_slot(x.texts.volume, &mut buf, &t.gt_area_info);
+        }
+        slot_rows(&mut m.kanji);
         extract_menu(m, buf);
         let s3 = fp + 112;
         m.win.dx = 39.0;
         m.win.dy = from_int(s3);
         disp_square(&mut m.win, 8, 2, None);
-        let ka = m.kanji_alpha;
         if l.y != 0 {
             for r in 0..i32::from(l.y) {
                 let y = from_int(s3 + 16 + r * 20);
@@ -1101,7 +1124,7 @@ pub fn new_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
                 m.kanji.dy = y;
                 m.kanji.make_packet(r);
             }
-        } else {
+        } else if !first {
             m.kanji.set_colour(7);
             m.kanji.set_alpha(ka);
             m.kanji.dx = 53.0;
@@ -1128,7 +1151,7 @@ pub fn new_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
         m.font.make_str(&t.gt_lv);
         let gm = x.world.game;
         let mut lv = gm.area_level;
-        if lv <= 0 || gm.area == 0 {
+        if first || lv <= 0 || gm.area == 0 {
             let (kind, rank) = if g.event == 0 {
                 (attr, g.base.enemy_ofs() + (g.base.area_level() - 1) * 25 + 10)
             } else {
@@ -1137,16 +1160,18 @@ pub fn new_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
                 (6, r.max(0))
             };
             lv = t.words.analyze_enemies(gm.server, kind, rank);
-            x.world.game.area_level = lv;
-            x.req.push(Request::AreaLevel(lv));
+            if !first {
+                x.world.game.area_level = lv;
+                x.req.push(Request::AreaLevel(lv));
+            }
         }
         make_num(&mut m.font, 2, lv);
         let ic = &mut m.item_icon;
         ic.set_grid(Grid::ATTR_ICONS);
         ic.set_colour(7);
         ic.set_alpha(ka);
-        ic.dx = 92.0;
-        ic.dy = from_int(s3 + 94);
+        ic.dx = if first { 95.0 } else { 92.0 };
+        ic.dy = from_int(s3 + if first { 96 } else { 94 });
         ic.make_packet(attr);
     }
     // The attributes' names and the parts' boxes.
@@ -1156,16 +1181,16 @@ pub fn new_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
     disp_square(&mut m.win, 17, 9, Some(&t.gt_status));
     let mut buf = Vec::new();
     for k in 0..8 {
-        str_cat(&mut buf, &t.gt_new_str1.get(k).cloned().unwrap_or_default(), 16);
+        push_slot(x.texts.volume, &mut buf, &t.gt_new_str1.get(k).cloned().unwrap_or_default());
     }
     m.setting_text[4] = buf;
-    set_clm(&mut m.setting[4], 16, 0, 0, 1);
+    slot_rows(&mut m.setting[4]);
     let mut buf = Vec::new();
     for k in 8..12 {
-        str_cat(&mut buf, &t.gt_new_str1.get(k).cloned().unwrap_or_default(), 16);
+        push_slot(x.texts.volume, &mut buf, &t.gt_new_str1.get(k).cloned().unwrap_or_default());
     }
     m.setting_text[5] = buf;
-    set_clm(&mut m.setting[5], 16, 0, 0, 1);
+    slot_rows(&mut m.setting[5]);
     m.setting[4].set_colour(7);
     m.setting[4].set_alpha(alpha);
     for r in 0..8 {
@@ -1198,8 +1223,9 @@ pub fn new_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
         frame_box(m, s2, fp + 27, 96.0, 16.0, 112.0, blink);
     }
     let server_sym = t.server_str.get(server(x) as usize).cloned().unwrap_or_default();
-    setting_text(m, 3, server_sym, 1, 2, (64.0, from_int(fp + 44)), alpha);
-    let s3 = fp + 44;
+    let s3 = fp + if first { 40 } else { 44 };
+    setting_text(m, 3, server_sym, 1, Kt::LargeProportional, (64.0, from_int(s3)), alpha);
+    let (word_kt, word_dy) = if first { (Kt::LargeProportional, 0) } else { (Kt::SmallProportional, 2) };
     let mut s2 = 64;
     let cur = m.gt_word;
     let temps = temp3(m);
@@ -1210,7 +1236,7 @@ pub fn new_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
         }
         let Some(text) = word_text(x, part_id(k)) else { continue };
         let dx = if k == 0 { 104 } else { s2 + 112 };
-        setting_text(m, k, text, -1, 0, (from_int(dx), from_int(s3 + 2)), alpha);
+        setting_text(m, k, text, -1, word_kt, (from_int(dx), from_int(s3 + word_dy)), alpha);
         s2 = dx;
     }
     for k in 0..3 {
@@ -1222,7 +1248,7 @@ pub fn new_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
     // colour takes 0 as unset (MUT gcmn 0x00580668); Infection tests it
     // against 255 like the rest. The empty slots' word has it 0 there
     // (MUT gcmn 0x00580230), 255 on Infection.
-    let later = t.words.volume > 1;
+    let later = t.words.volume.later();
     let unset = |f: usize, v: i32| if later && f == 1 { v == 0 } else { v == UNSET };
     let mut fields = [UNSET; 9];
     if later {
@@ -1318,7 +1344,7 @@ fn list_rows(m: &mut MenuCtrl, x: &mut Ctx, rows: Vec<(Vec<u8>, bool)>, text_x: 
                 fr,
             );
         }
-        setting_text(m, s2 as usize, text, -1, 0, (text_x, from_int(fp)), alpha);
+        setting_text(m, s2 as usize, text, -1, Kt::SmallProportional, (text_x, from_int(fp)), alpha);
         if marked {
             set_type(&mut m.win, 1);
             m.win.set_colour(7);
@@ -1338,20 +1364,21 @@ pub fn list_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
     let t = x.texts;
     let sym = t.server_str.get(server(x) as usize).cloned().unwrap_or_default();
     let mark = GATE_LIST_MARK + 20 * server(x) as usize;
+    let spaced = !t.volume.first();
     let rows: Vec<(Vec<u8>, bool)> = order_list(x)
         .into_iter()
         .map(|code| {
-            let mut s = t.gt_space.clone();
-            s.extend_from_slice(&sym);
-            s.extend_from_slice(&t.gt_space);
-            if let Some(ws) = t.words.event(i32::from(code)).and_then(|e| e.words.clone()) {
-                s.extend_from_slice(&ws[0]);
-                s.extend_from_slice(&t.gt_space);
-                s.extend_from_slice(&ws[1]);
-                s.extend_from_slice(&t.gt_space);
-                s.extend_from_slice(&ws[2]);
+            let ws = t.words.event(i32::from(code)).and_then(|e| e.words.clone()).unwrap_or_default();
+            let mut s = Vec::new();
+            for piece in [&sym, &ws[0], &ws[1], &ws[2]] {
+                if spaced {
+                    s.extend_from_slice(&t.gt_space);
+                }
+                s.extend_from_slice(piece);
             }
-            s.extend_from_slice(&t.gt_spaces16);
+            if spaced {
+                s.extend_from_slice(&t.gt_spaces16);
+            }
             (s, bit(x, mark, i32::from(code)))
         })
         .collect();
@@ -1370,7 +1397,9 @@ pub fn record_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
         .map(|v| {
             let mut s = sym.clone();
             for id in [v / 1_000_000, (v % 1_000_000) / 1000, v % 1000] {
-                s.extend_from_slice(&t.gt_space);
+                if !t.volume.first() {
+                    s.extend_from_slice(&t.gt_space);
+                }
                 if let Some(w) = t.words.word(id) {
                     s.extend_from_slice(&w.text);
                 }
@@ -1409,11 +1438,13 @@ fn object_of(x: &Ctx, types: u32, id: i16) -> Option<crate::world::CharInfo> {
 }
 
 /// A tutorial record's text as `ChangeInfo(sep 0, sep 1, sep 2, 0)` (or
-/// `OpenInfo`) at (39, 444), with its voice (event 2).
+/// `OpenInfo`) at (39, 444), with its voice (event 2); two lines on Vol. 1
+/// of Japan.
 fn tutorial_info(m: &mut MenuCtrl, x: &mut Ctx, n: usize, open: bool) {
     let r = crate::menus::tutorial::record(x, 2, n).unwrap_or_default();
     let l: Vec<Vec<u8>> = (0..3).map(|k| r.lines.get(k).map(|t| t.as_bytes().to_vec()).unwrap_or_default()).collect();
-    let lines = [Some(&l[0][..]), Some(&l[1][..]), Some(&l[2][..]), None];
+    let third = (!m.volume.first()).then_some(&l[2][..]);
+    let lines = [Some(&l[0][..]), Some(&l[1][..]), third, None];
     if open {
         m.open_info(x, lines);
     } else {
@@ -1462,7 +1493,7 @@ pub fn gate_menu_t(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
                 }
                 x.req.push(Request::Flash);
                 m.menu_status = 1;
-                let rows = item_rows(m);
+                let rows = item_rows(m, x);
                 extract_menu(m, rows);
                 m.reverse_head |= 29;
                 m.target_forbid = 0;

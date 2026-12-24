@@ -8,7 +8,7 @@ starting with .hack//Infection. One file per entry under
 Code says what; the worklog says *how we found out* and *why it is that way*.
 The [reference](docs/README.md) says what is true now.
 
-717 entries: audio 57, battle 188, build 76, content 7, decomp 47, disc 8, engine 78, format 20, iop 3, render 155, save 32, script 71, test 310, tooling 87, ui 148, video 20, volumes 129, world 216. 212 entries still have open questions - [listed below](#still-open).
+749 entries: audio 58, battle 200, build 78, content 9, decomp 48, disc 10, engine 80, format 20, iop 4, render 159, save 36, script 75, test 327, tooling 92, ui 157, video 21, volumes 158, world 224. 221 entries still have open questions - [listed below](#still-open).
 
 | # | Entry | Date | Area |
 | ---: | --- | --- | --- |
@@ -451,7 +451,7 @@ The [reference](docs/README.md) says what is true now.
 | 437 | [Gorre's brothers are drawn: each brother's ccBoss::Main draws the clump its clip poses, its trail and its own wave, none of which the port had drawn since Gorre was ported](worklog/0437-gorre-s-brothers-are-drawn-each-brother-s-ccboss-main-draws.md) | 2026-10-23 | battle, render, test, tooling |
 | 438 | [The endings hold the desktop's music in the frame their pass settles: a frame's events go out in the game's order, the event task's pass before the desktop's load, so Outbreak's sound 10 holds the theme under its ending and roll](worklog/0438-the-endings-hold-the-desktop-s-music-in-the-frame-their.md) | 2026-10-23 | audio, ui, test |
 | 439 | [Quarantine's ccBoss08 keeps its first form's m_exit from town 4's room: on the story's way the manager lands where town 4's scene freed its objects and buffers, the party and the title wait choose 0 or a pixel word, and straight into the field it reads RAM no game code writes](worklog/0439-quarantine-s-ccboss08-keeps-its-first-form-s-m-exit-from.md) | 2026-10-24 | engine, tooling, battle, test |
-| 440 | [Gorre's brothers look as the game draws them: x51's own faces, backs and orbs, never shaded, lit by the arena's green distant light, the close-ups being streams 71 and 72 and the flat teal the trail's own colour](worklog/0440-gorre-s-brothers-look-as-the-game-draws-them-x51-s-own.md) | 2026-10-24 | render, battle, test |
+| 440 | [Gorre's brothers look as the game draws them: x51's own faces, backs and orbs, never shaded, lit by the arena's green distant light, the close-ups being streams 71 and 72 and the flat teal the trail's own colour](worklog/0440-gorre-s-brothers-look-as-the-game-draws-them-x51-s-own.md) - *corrected by [733](worklog/0733-a-boss-s-after-images-are-light-in-its-own-colour.md)* | 2026-10-24 | render, battle, test |
 | 441 | [Quarantine's story surveyed: fourteen starts, nine events done, the rest stopped by town 5, two missing bosses, a short run and an ending's area](worklog/0441-quarantine-s-story-surveyed-fourteen-starts-nine-events.md) | 2026-10-24 | script, test, volumes |
 | 442 | [Quarantine's town 5 is town06: a sixth Root Town no symbol names, reached by the gate's town 4 while event 301 holds eventStatus[51], and event 301 now ends](worklog/0442-quarantine-s-town-5-is-town06-a-sixth-root-town-no-symbol.md) | 2026-10-24 | world, volumes, script, test |
 | 443 | [Macha (ccBoss06) ported from Quarantine's code: its patterns read their operands from its own table, its lasers fly to the land and its light ball's shock bursts, and event 307 ends in the arena](worklog/0443-macha-ccboss06-ported-from-quarantine-s-code-its-patterns.md) | 2026-10-24 | battle, render, volumes, test |
@@ -729,9 +729,51 @@ The [reference](docs/README.md) says what is true now.
 | 715 | [What is on the four discs and never shown](worklog/0715-what-is-on-the-four-discs-and-never-shown.md) | 2026-12-23 | content, disc |
 | 716 | [Modern, a second renderer with the meshes kept on the graphics card](worklog/0716-modern-a-second-renderer-with-the-meshes-kept-on-the.md) | 2026-12-23 | render, test |
 | 717 | [Modern draws Mac Anu's full districts where the game drew light copies](worklog/0717-modern-draws-mac-anu-s-full-districts-where-the-game-drew.md) | 2026-12-23 | render, world |
+| 718 | [Where the Grunty foods, the Flag Race's prizes and the breeder's flute come from](worklog/0718-where-the-grunty-foods-the-flag-race-s-prizes-and-the.md) | 2026-12-23 | content, world, ui |
+| 719 | [The Japanese discs against American Infection: the oldest engine and the nearest](worklog/0719-the-japanese-discs-against-american-infection-the-oldest.md) - *corrected by [720](worklog/0720-a-disc-is-a-game-a-region-and-a-revision-of-the-engine.md)* | 2026-12-23 | volumes, decomp, tooling |
+| 720 | [A disc is a game, a region and a revision of the engine](worklog/0720-a-disc-is-a-game-a-region-and-a-revision-of-the-engine.md) | 2026-12-23 | volumes, build, disc |
+| 721 | [Japanese Vol. 1's tables, from its own disc alone](worklog/0721-japanese-vol-1-s-tables-from-its-own-disc-alone.md) | 2026-12-23 | disc, volumes, tooling |
+| 722 | [Japanese Vol. 1 boots into its first town](worklog/0722-japanese-vol-1-boots-into-its-first-town.md) | 2026-12-23 | volumes, ui, script, save |
+| 723 | [One bag, sorted by the disc's own table](worklog/0723-one-bag-sorted-by-the-disc-s-own-table.md) | 2026-12-23 | battle, script, ui, volumes |
+| 724 | [Japanese Vol. 1's event scripts by its own rules](worklog/0724-japanese-vol-1-s-event-scripts-by-its-own-rules.md) | 2026-12-23 | script, volumes, test |
+| 725 | [Kite and the town's other players on Japanese Vol. 1](worklog/0725-kite-and-the-town-s-other-players-on-japanese-vol-1.md) | 2026-12-23 | world, battle, volumes, test |
+| 726 | [The party of Japanese Vol. 1 thinks and fights by its own rules](worklog/0726-the-party-of-japanese-vol-1-thinks-and-fights-by-its-own.md) | 2026-12-23 | battle, volumes, test |
+| 727 | [Particles of the biggest spells that never stop](worklog/0727-particles-of-the-biggest-spells-that-never-stop.md) | 2026-12-23 | battle, render |
+| 728 | [The effects and first spells of Japanese Vol. 1, by its own rules](worklog/0728-the-effects-and-first-spells-of-japanese-vol-1-by-its-own.md) | 2026-12-24 | render, battle, volumes |
+| 729 | [Every attack spell of Japanese Vol. 1, elements and summons](worklog/0729-every-attack-spell-of-japanese-vol-1-elements-and-summons.md) | 2026-12-24 | render, battle, volumes |
+| 730 | [How the enemies of Japanese Vol. 1 decide, move and strike](worklog/0730-how-the-enemies-of-japanese-vol-1-decide-move-and-strike.md) | 2026-12-24 | battle, volumes |
+| 731 | [How the foes and objects of Japanese Vol. 1 are made](worklog/0731-how-the-foes-and-objects-of-japanese-vol-1-are-made.md) | 2026-12-24 | battle, volumes, test |
+| 732 | [Skeith of Japanese Vol. 1 and his camera](worklog/0732-skeith-of-japanese-vol-1-and-his-camera.md) | 2026-12-24 | battle, volumes, test |
+| 733 | [A boss's after-images are light in its own colour](worklog/0733-a-boss-s-after-images-are-light-in-its-own-colour.md) | 2026-12-24 | battle, render, volumes |
+| 734 | [The HUD, the battle's menus and PERSONAL of Japanese Vol. 1](worklog/0734-the-hud-the-battle-s-menus-and-personal-of-japanese-vol-1.md) | 2026-12-24 | ui, battle, volumes |
+| 735 | [CHAT, the gate and the Ryu Books of Japanese Vol. 1](worklog/0735-chat-the-gate-and-the-ryu-books-of-japanese-vol-1.md) | 2026-12-24 | ui, volumes |
+| 736 | [The shops, the talk and the trade of Japanese Vol. 1](worklog/0736-the-shops-the-talk-and-the-trade-of-japanese-vol-1.md) | 2026-12-24 | ui, volumes, tooling |
+| 737 | [The Ryu Books' titles and the enemy tag at the screen's edge](worklog/0737-the-ryu-books-titles-and-the-enemy-tag-at-the-screen-s-edge.md) | 2026-12-24 | ui, volumes, test |
+| 738 | [The doors that lead elsewhere in story areas 52 and 88](worklog/0738-the-doors-that-lead-elsewhere-in-story-areas-52-and-88.md) | 2026-12-24 | world, engine, test |
+| 739 | [The dungeons of Japan's Vol. 1](worklog/0739-the-dungeons-of-japan-s-vol-1.md) | 2026-12-24 | world, volumes, test |
+| 740 | [The maps of Japan's Vol. 1](worklog/0740-the-maps-of-japan-s-vol-1.md) | 2026-12-24 | world, ui, volumes, test |
+| 741 | [The fields of Japan's Vol. 1](worklog/0741-the-fields-of-japan-s-vol-1.md) | 2026-12-24 | world, volumes, test |
+| 742 | [The game over holds the party, and a member called by address greets Kite](worklog/0742-the-game-over-holds-the-party-and-a-member-called-by.md) | 2026-12-24 | battle, ui, world, volumes, test |
+| 743 | [A soft reset keeps the options](worklog/0743-a-soft-reset-keeps-the-options.md) | 2026-12-24 | save, engine, volumes, test |
+| 744 | [The Grunties of Japan's Vol. 1, in town and ridden](worklog/0744-the-grunties-of-japan-s-vol-1-in-town-and-ridden.md) | 2026-12-24 | world, volumes, test |
+| 745 | [The remaining tools and harnesses run on Japan's Vol. 1](worklog/0745-the-remaining-tools-and-harnesses-run-on-japan-s-vol-1.md) | 2026-12-24 | tooling, test, volumes |
+| 746 | [The sound of Japan's Vol. 1, and the church's music through its door](worklog/0746-the-sound-of-japan-s-vol-1-and-the-church-s-music-through.md) | 2026-12-24 | audio, iop, volumes, test, tooling |
+| 747 | [Parody Mode's cutscenes, Japan's staff roll and four options its save has not](worklog/0747-parody-mode-s-cutscenes-japan-s-staff-roll-and-four-options.md) | 2026-12-24 | video, script, save, volumes, test |
+| 748 | [Japan's Vol. 1 from its first mail to its staff roll](worklog/0748-japan-s-vol-1-from-its-first-mail-to-its-staff-roll.md) | 2026-12-24 | volumes, test, content |
+| 749 | [Japan's Vol. 1 in the launcher, a build for each region](worklog/0749-japan-s-vol-1-in-the-launcher-a-build-for-each-region.md) | 2026-12-24 | volumes, build, save |
 
 ## Still open
 
+- [745. The remaining tools and harnesses run on Japan's Vol. 1](worklog/0745-the-remaining-tools-and-harnesses-run-on-japan-s-vol-1.md) - the staff roll's layout on Vol.
+- [730. How the enemies of Japanese Vol. 1 decide, move and strike](worklog/0730-how-the-enemies-of-japanese-vol-1-decide-move-and-strike.md) - how they are made on Vol.
+- [728. The effects and first spells of Japanese Vol. 1, by its own rules](worklog/0728-the-effects-and-first-spells-of-japanese-vol-1-by-its-own.md) (3 questions) - the elements of the spells of levels 3 and 4 on Vol.
+- [726. The party of Japanese Vol. 1 thinks and fights by its own rules](worklog/0726-the-party-of-japanese-vol-1-thinks-and-fights-by-its-own.md) - the enemies of Vol.
+- [725. Kite and the town's other players on Japanese Vol. 1](worklog/0725-kite-and-the-town-s-other-players-on-japanese-vol-1.md) - how the party's AI behaves on Vol.
+- [724. Japanese Vol. 1's event scripts by its own rules](worklog/0724-japanese-vol-1-s-event-scripts-by-its-own-rules.md) (2 questions) - How Kite's own walk, collision and camera differ on Vol.
+- [722. Japanese Vol. 1 boots into its first town](worklog/0722-japanese-vol-1-boots-into-its-first-town.md) (3 questions) - the 27 instructions of Vol.
+- [721. Japanese Vol. 1's tables, from its own disc alone](worklog/0721-japanese-vol-1-s-tables-from-its-own-disc-alone.md) (2 questions) - which of Vol.
+- [720. A disc is a game, a region and a revision of the engine](worklog/0720-a-disc-is-a-game-a-region-and-a-revision-of-the-engine.md) - which of the rules behind later() Japanese Vol.
+- [719. The Japanese discs against American Infection: the oldest engine and the nearest](worklog/0719-the-japanese-discs-against-american-infection-the-oldest.md) (2 questions) - where Japanese Vol.
 - [716. Modern, a second renderer with the meshes kept on the graphics card](worklog/0716-modern-a-second-renderer-with-the-meshes-kept-on-the.md) (2 questions) - what a frame costs a real graphics card: every time here is the CPU's
 - [715. What is on the four discs and never shown](worklog/0715-what-is-on-the-four-discs-and-never-shown.md) (3 questions) - which voice lines no message plays
 - [711. The licences of everything built in, shown in the launcher and shipped with it](worklog/0711-the-licences-of-everything-built-in-shown-in-the-launcher.md) - whether the Windows step of release.yml writes the file as it should: it runs for the first time with the next release.
@@ -773,7 +815,6 @@ The [reference](docs/README.md) says what is true now.
 - [620. The quit prompt holds the game's sound: the mixer stands the engine still, the prompt's own sounds on an SPU2 of their own](worklog/0620-the-quit-prompt-holds-the-game-s-sound-the-mixer-stands-the.md) - The prompt has not been heard through a real output device here.
 - [619. piney-apples as an AppImage, driven by a pad: data beside the AppImage, Play through $APPIMAGE, the flat Library, the save folder](worklog/0619-piney-apples-as-an-appimage-driven-by-a-pad-data-beside-the.md) - Nothing here has run on a Steam Deck.
 - [618. piney-apples: the launcher, the builder and the game in one portable program](worklog/0618-piney-apples-the-launcher-the-builder-and-the-game-in-one.md) - whether the Windows build runs.
-- [617. F_Obj records as DecodeF_Obj sets them and the engine's glam matrices as the game's setters](worklog/0617-f-obj-records-as-decodef-obj-sets-them-and-the-engine-s.md) (2 questions) - What scaleTime, ss and es hold in each boss's m_eai.
 - [616. The accuracy work to the clean-up's standard](worklog/0616-the-accuracy-work-to-the-clean-up-s-standard.md) (2 questions) - Whether fobj_matrix differs from the game anywhere.
 - [615. Each disc's own new game and CONVERT on the desktop](worklog/0615-each-disc-s-own-new-game-and-convert-on-the-desktop.md) (2 questions) - No cleared Mutation or Outbreak save exists, so Outbreak's and Quarantine's CONVERT run on the user's Infection save...
 - [614. The shadow volumes to the word and the pixel](worklog/0614-the-shadow-volumes-to-the-word-and-the-pixel.md) (4 questions) - The bits of _SetLWMatrix's stack qword (a ccCoord's heap address, the drawing thread's $a0 upper half), which the port...

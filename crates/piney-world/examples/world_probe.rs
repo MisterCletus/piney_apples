@@ -10,6 +10,7 @@ use piney_world::camera::CamId;
 use std::io::BufRead;
 use std::sync::Arc;
 
+use piney_battle::party::collide::{Bodies, Mover};
 use piney_data::archive::Archive;
 use piney_data::iso::Iso;
 use piney_desktop::assets::SceneFile;
@@ -22,7 +23,7 @@ use piney_world::{Rand, ee};
 
 #[path = "common/kite_run.rs"]
 mod kite_run;
-use kite_run::{Begin, KiteRun};
+use kite_run::{Begin, KiteRun, kite_body, standing};
 #[path = "common/pad.rs"]
 mod pad;
 use pad::{Pad, pad};
@@ -56,8 +57,8 @@ enum Req {
     },
     Land([u32; 3]),
     Pad(Option<Pad>),
-    /// `weapon ANIM TIME X Y Z DX DY DZ`: the weapons' matrices, for
-    /// test_weapon.
+    /// `weapon ANIM TIME X Y Z DX DY DZ`: the weapons' matrices and the
+    /// head bone's.
     Weapon {
         anim: i16,
         time: u32,
@@ -366,7 +367,13 @@ fn main() {
                     .iter()
                     .map(|(_, w)| list(&w.to_cols_array().map(f32::to_bits)))
                     .collect();
-                println!("{{\"hands\": [{}], \"worlds\": [{}]}}", hands.join(", "), mats.join(", "));
+                let head = k.node("OBJ_t0 head", anim, time, pos, dirc).unwrap();
+                println!(
+                    "{{\"hands\": [{}], \"worlds\": [{}], \"head\": {}}}",
+                    hands.join(", "),
+                    mats.join(", "),
+                    mat(&head)
+                );
             }
             Req::Props(q) => props_command(q, &archive, volume, &mut props),
             Req::Merch(q) => merchant_command(q, &archive, &iso_path, &mut merchants),
@@ -481,7 +488,7 @@ fn main() {
             }
             // The party manager and the registry, then the calls on
             // chara/party.rs's `Spcs`.
-            Req::Party(q) => println!("{}", party_probe(&q)),
+            Req::Party(q) => println!("{}", party_probe(volume, &q)),
             // `gcmnload LOGIN`: gcmn's bss as a load of GCMN.PRG leaves it
             // (the carry's `GcmnBss::loaded`), then with log in's
             // `Initialise` and `InitParty` when LOGIN is 1.
@@ -501,7 +508,7 @@ fn main() {
                 let id = hack_out_id(volume, a, p, ft, d, f, g);
                 let file = id.and_then(|i| ccs_name(volume, i)).map_or("null".to_string(), |s| format!("\"{s}\""));
                 let id = id.map_or("null".to_string(), |i| i.to_string());
-                println!("{{\"id\": {id}, \"file\": {file}, \"chat\": {}}}", arrival_chat(a, p, ft, d, g));
+                println!("{{\"id\": {id}, \"file\": {file}, \"chat\": {}}}", arrival_chat(volume, a, p, ft, d, g));
             }
             // GateHackingOut frame by frame on a scripted ghoCam
             // (gate_probe below).
@@ -730,7 +737,7 @@ fn merchant_command(req: MerchReq, archive: &Arc<Archive>, iso_path: &str, ms: &
             let mut slot = piney_battle::marker::Slot::default();
             for [ty, code, marker] in entries {
                 let row = piney_world::chara::npc::NpcRow::of(volume, code as usize).unwrap();
-                if row.event_class(ty) == Some(piney_world::chara::npc::EventClass::Merchant) {
+                if row.event_class(ty, volume) == Some(piney_world::chara::npc::EventClass::Merchant) {
                     let town = |m: i16| piney_world::event::marker_dummy_in(&t.core.file, volume, m);
                     let markers = piney_battle::marker::Markers {
                         area: 0,
@@ -1097,7 +1104,7 @@ fn pcs_json(
 
 /// From Mutation on, a PC's fields of the later class.
 fn later(pc: &piney_world::town::pc::RtownPc) -> String {
-    if pc.volume == piney_data::volume::Volume::Inf {
+    if !pc.volume.later() {
         return String::new();
     }
     format!(
@@ -1230,11 +1237,13 @@ fn pcs_command(req: PcReq, archive: &Arc<Archive>, iso: &mut Iso, pcs: &mut Pcs)
                 };
                 hits.hit_enable(&mut b);
             }
-            let mut body = hit::Body { manual: q.manual, ..hit::Body::default() };
-            hits.hit_enable(&mut body);
+            let mut body = kite_body();
+            Bodies::hit_switch(&mut hits, 0, &mut body, true);
             let [x, y, z] = q.pos;
             let [mx, my] = q.mv;
-            let (r, mv) = hits.hit_check(&mut body, [x, y, z, ee::ONE], [mx, my, 0, ee::ONE], q.a, q.b, q.c);
+            let mut mv = [mx, my, 0, ee::ONE];
+            let kite = Mover { width: q.a, now_speed: q.b, run: q.c, manual: q.manual, ..standing([x, y, z, ee::ONE]) };
+            let r = kite.check(&mut hits, volume, &mut body, &mut mv);
             println!(
                 "{{\"r\": {r}, \"move\": {}, \"hitpos\": {}, \"offset\": {}, \"chartype\": {}}}",
                 list(&mv),
@@ -1357,7 +1366,7 @@ fn gcmn_load_probe(log_in: bool) -> String {
 
 /// The `party` request ([`piney_world::chara::party::Spcs`] against `ccParty` and
 /// `ccSPC`).
-fn party_probe(q: &Party) -> String {
+fn party_probe(volume: piney_data::volume::Volume, q: &Party) -> String {
     use piney_world::chara::party::{Registry, SpcChars, Spcs};
     use piney_world::combat::spc::SpcRec;
     let mut s = Spcs::new_game();
@@ -1413,7 +1422,7 @@ fn party_probe(q: &Party) -> String {
     let mut ret = Vec::new();
     for &(op, arg) in &q.calls.0 {
         match op {
-            1 => ret.push(s.add_member(arg, &mut chars)),
+            1 => ret.push(s.add_member(volume, arg, &mut chars)),
             2 => {
                 s.del_member(arg, &mut chars);
                 ret.push(0);

@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use piney_data::archive::Archive;
 use piney_data::names;
-use piney_data::volume::{PerVolume, Volume};
+use piney_data::volume::{Game, PerVolume, Volume};
 use piney_desktop::assets::SceneFile;
 use piney_desktop::draw::anm::{Anm, Ctx};
 use piney_desktop::draw::kanji::{Fonts, Kanji, Names};
@@ -155,7 +155,8 @@ impl LauncherMode {
             .as_ref()
             .and_then(|m| std::fs::read_to_string(m).ok())
             .and_then(|s| s.trim().parse::<usize>().ok())
-            .and_then(|r| Volume::ALL.get(r).copied())
+            .and_then(|r| Game::ALL.get(r))
+            .map(|&g| first.sibling(g))
             .filter(|&v| discs[v].is_some());
         LauncherMode {
             discs,
@@ -240,13 +241,18 @@ impl LauncherMode {
         None
     }
 
+    /// The rows: the four volumes of the build's region.
+    fn rows(&self) -> [Volume; 4] {
+        self.cursor.region().volumes()
+    }
+
     /// The next row up or down with a disc, if any.
     fn next(&self, down: bool) -> Option<Volume> {
         let have = |v: &Volume| self.discs[*v].is_some();
         if down {
-            Volume::ALL.into_iter().filter(|&v| v > self.cursor).find(have)
+            self.rows().into_iter().filter(|&v| v.game() > self.cursor.game()).find(have)
         } else {
-            Volume::ALL.into_iter().rev().filter(|&v| v < self.cursor).find(have)
+            self.rows().into_iter().rev().filter(|&v| v.game() < self.cursor.game()).find(have)
         }
     }
 
@@ -287,7 +293,7 @@ impl LauncherMode {
         let cursor = self.chosen.map_or(self.cursor, |(r, _)| r);
         let flash = self.chosen.is_some();
         let pulse = 0.7 + 0.3 * (self.frame as f32 * 0.12).sin();
-        let have: Vec<bool> = self.discs.values().map(Option::is_some).collect();
+        let have = self.rows().map(|v| self.discs[v].is_some());
         let frame = self.frame;
         // The title's m_Rot_ICO a vblank on, twice a launcher frame.
         if menu {
@@ -297,7 +303,7 @@ impl LauncherMode {
         let Some(scene) = self.selector.as_mut().and_then(|p| p.stream_mut().scene_mut()) else { return };
         let first = |scene: &piney_stream::scene::Scene, name: &str| scene.nodes_named(name).first().copied();
         for (row, &have) in have.iter().enumerate() {
-            let lit = menu && row == cursor.index();
+            let lit = menu && row == cursor.game() as usize;
             // The row's own text at full; the glows faint, pulsing, and
             // flashing once the row is chosen.
             let (text, glow) = if !lit {
@@ -376,7 +382,7 @@ impl LauncherMode {
             ctx.disp(fonts, &mut k, 0, &view, text.as_bytes(), &names);
         };
         line(&mut ctx, 120.0, "Choose a game", [128, 128, 128, 128]);
-        for (row, v) in Volume::ALL.iter().enumerate() {
+        for (row, v) in self.rows().iter().enumerate() {
             let chosen = *v == self.chosen.map_or(self.cursor, |(r, _)| r);
             let colour = if self.discs[*v].is_none() {
                 [48, 48, 48, 128]
@@ -419,7 +425,7 @@ impl Mode for LauncherMode {
             if left == 0 {
                 if let Some(path) = self.discs[row].clone() {
                     if let Some(m) = &self.memo {
-                        let _ = std::fs::write(m, format!("{}\n", row.index()));
+                        let _ = std::fs::write(m, format!("{}\n", row.game() as usize));
                     }
                     self.events.push(Event::Boot(path));
                 }
@@ -518,7 +524,7 @@ pub(crate) fn replay_pad_log_booting(
             }
         }
     }
-    let dir = piney_data::home::build().expect("a build");
+    let dir = piney_data::home::build(piney_data::volume::Region::America).expect("a build");
     let disc = |v: &str| Some(dir.join(format!("{v}.disc"))).filter(|p| p.exists());
     let discs = PerVolume::from_fn(|v| disc(v.dir()));
     let first = discs.values().flatten().next().unwrap().clone();
@@ -530,7 +536,7 @@ pub(crate) fn replay_pad_log_booting(
     let text = std::fs::read_to_string(log).unwrap_or_default();
     let row = text.lines().find_map(|l| {
         let t = l.split(" | launcher - ").nth(1)?;
-        Volume::ALL.iter().position(|v| t.starts_with(&format!("{} - ", v.title())))
+        Volume::AMERICAN.iter().position(|v| t.starts_with(&format!("{} - ", v.title())))
     });
     // A log begun from the console's `pad_log` keeps no titles of the
     // launcher's: `PINEY_LAUNCHER_ROW` names the row (0 Infection .. 3
@@ -599,7 +605,7 @@ mod tests {
         }
         let audio = crate::sound::Audio::headless(&out).unwrap();
         let mut l = LauncherMode::new(
-            PerVolume::new([Some(out.clone()), Some(out.clone()), Some(out), None]),
+            PerVolume::from_fn(|v| (v.played() && v != Volume::Qua).then(|| out.clone())),
             None,
             None,
             None,
@@ -647,7 +653,7 @@ mod tests {
         // The disc's fonts as main gives them, so the credit is drawn too.
         let archive = Archive::new(Iso::open(&out).unwrap().read_path("DATA/DATA.BIN").unwrap()).unwrap();
         let fonts = crate::console_fonts(&out, &archive);
-        let discs = PerVolume::new([Some(out.clone()), Some(out.clone()), Some(out.clone()), Some(out)]);
+        let discs = PerVolume::from_fn(|v| v.played().then(|| out.clone()));
         let mut l = LauncherMode::new(discs, None, fonts, Some((&archive, Volume::Out)));
         let mut pad = Pad::default();
         let mut gs = None;
@@ -745,7 +751,7 @@ mod tests {
                         | Event::PortVolume { .. }
                         | Event::AllSoundOff
                         | Event::SqLoad(_)
-                        | Event::GameInterrupt
+                        | Event::GameInterrupt { .. }
                         | Event::GameStart
                 ) {
                     eprintln!("frame {f}: {e:?}");

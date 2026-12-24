@@ -871,10 +871,18 @@ pub struct EventData {
     /// `GIMMICKDATA` row of type 2 (floor, index, kind; the heading's and
     /// the position's bits).
     pub positions: Vec<([i32; 3], F, [F; 3])>,
-    /// `WORLD_MAN.warpPoint[kind - 7]` (+0x170, 0x20 each) = (x, y, 0) and
-    /// its room word (+0x10) = the row's index, for each `GIMMICKDATA` row
-    /// of type 3 whose kind is 7-26: (slot, point, room).
+    /// `WORLD_MAN.warpPoint` ([`warp_points`]).
     pub warps: Vec<(usize, [F; 3], i32)>,
+}
+
+/// A story dungeon's warp points, `WORLD_MAN.warpPoint[kind - 7]` (+0x170,
+/// 0x20 each) = (x, y, 0) and its room word (+0x10) = the row's index, for
+/// each `GIMMICKDATA` row of type 3 whose kind is 7-26: (slot, point, room).
+fn warp_points(edit: &dungeon::EditDungeon) -> impl Iterator<Item = (usize, [F; 3], i32)> {
+    edit.gimmicks
+        .iter()
+        .filter(|g| g.gim_type == 3 && (7..27).contains(&g.kind))
+        .map(|g| ((g.kind - 7) as usize, [ee::from_int(g.x), ee::from_int(g.y), 0], g.index))
 }
 
 /// `WORLD_MAN::SetEventData()` (main 0x001a3c40), from `ccSetupGameCtrl`
@@ -894,23 +902,17 @@ pub fn set_event_data(tables: &Tables, event_area: i32, area: i32, f20: F) -> Ev
         out.points.push([r.floor, r.index, r.event_flag]);
     }
     let mut dirc = f20;
-    for g in edit.gimmicks {
-        let pos = [ee::from_int(g.x), ee::from_int(g.y), 0];
-        match g.gim_type {
-            2 => {
-                dirc = match g.direc {
-                    0 => 0,
-                    1 => PI,
-                    2 => HALF_PI,
-                    3 => NEG_HALF_PI,
-                    _ => dirc,
-                };
-                out.positions.push(([g.floor, g.index, g.kind], dirc, pos));
-            }
-            3 if (7..27).contains(&g.kind) => out.warps.push(((g.kind - 7) as usize, pos, g.index)),
-            _ => {}
-        }
+    for g in edit.gimmicks.iter().filter(|g| g.gim_type == 2) {
+        dirc = match g.direc {
+            0 => 0,
+            1 => PI,
+            2 => HALF_PI,
+            3 => NEG_HALF_PI,
+            _ => dirc,
+        };
+        out.positions.push(([g.floor, g.index, g.kind], dirc, [ee::from_int(g.x), ee::from_int(g.y), 0]));
     }
+    out.warps.extend(warp_points(edit));
     out
 }
 
@@ -1119,8 +1121,9 @@ impl DungeonArea {
     /// stairs led on: `position = startpos[1][0]` (arriving at those
     /// stairs), `ClearRoom`, `SetRoom(0, lastRoom)`, then `fieldrand`'s
     /// seed as it was before the room and `randcnt` 0 (MUT main 0x001b5d40,
-    /// 0x001b5d9c). (It also sets `dungeonback`; the room's doors are built
-    /// open, where the game asks `ccCheckActiveObject`.)
+    /// 0x001b5d9c); Japan's first disc leaves both as the room left them.
+    /// (It also sets `dungeonback`; the room's doors are built open, where
+    /// the game asks `ccCheckActiveObject`.)
     pub fn come_back(&mut self, last_room: i32, rng: &mut dungeon::Rng) {
         let Ok(b) = usize::try_from(last_room) else { return };
         self.level = 0;
@@ -1129,7 +1132,9 @@ impl DungeonArea {
         }
         let seed = rng.seed;
         self.set_room(0, b, rng);
-        *rng = dungeon::Rng::new(seed);
+        if !self.tables.volume.first() {
+            *rng = dungeon::Rng::new(seed);
+        }
     }
 
     /// Where the party's leader arrives (`WORLD_MAN.position` after `GO`,
@@ -1441,6 +1446,8 @@ impl DungeonArea {
         // SetAnmObject, a lake's fireflies.
         for &step in self.def.room {
             match step {
+                // Japan's first disc has no tree and leaves (area 101).
+                RoomStep::Run(_, RoomPart::Leaves) if self.tables.volume.first() => {}
                 RoomStep::Run(kind, part) if part == RoomPart::Leaves || self.room.is_some() => {
                     self.room_part(Some(kind), part, Some(&slot), f, event_room, rng);
                 }
@@ -1477,7 +1484,6 @@ impl DungeonArea {
         self.systems.room(kind, part, &mut cx);
     }
 
-    /// VU1's fog by depth as the last `SetRoom` set it (`SetFog(near, far,
     /// [`Self::room_fog`] as the row `SetFog` was given.
     pub fn room_fog(&self) -> FogRow {
         match self.room_fog {
@@ -1489,6 +1495,7 @@ impl DungeonArea {
         }
     }
 
+    /// VU1's fog by depth as the last `SetRoom` set it (`SetFog(near, far,
     /// 0, max, colour)`).
     fn room_depth_fog(&self) -> piney_render::DepthFog {
         room_fog_params(&self.room_fog()).depth()
@@ -1925,21 +1932,17 @@ impl DungeonArea {
     /// behind the door. The story areas' event rooms take their own branches
     /// ([`special::event_branch`]): a banned room rebuilds the room left and
     /// answers -100; areas 108, 73, 47, 66, 46 and 27 answer -255 (a way out).
-    /// The warps of a story room's side flags are not ported. `save` holds the
-    /// area bans.
-    pub fn goto_next_room(&mut self, now: V4, scene: &Scene, save: &mut SaveData, rng: &mut dungeon::Rng) -> i32 {
-        self.goto_next_room_with(now, scene, &|_, _| true, save, rng)
-    }
-
-    /// [`DungeonArea::goto_next_room`] with `clear(f, i)` the entry
-    /// control's `ccCheckActiveObject(f, i)` for the room it builds (its
-    /// doors shut when an enemy or magic circle belongs to it).
-    pub fn goto_next_room_with(
+    /// Areas 52 and 88 have doors that lead elsewhere
+    /// ([`DungeonArea::warp_from`]). `clear(f, i)` is the entry control's
+    /// `ccCheckActiveObject(f, i)` for the room it builds (its doors shut when
+    /// an enemy or magic circle belongs to it); `save` holds the area bans.
+    pub fn goto_next_room(
         &mut self,
         now: V4,
         scene: &Scene,
         clear: &dyn Fn(i32, i32) -> bool,
         save: &mut SaveData,
+        wm: &mut WorldMan,
         rng: &mut dungeon::Rng,
     ) -> i32 {
         self.bans = bans_of(save);
@@ -2004,7 +2007,8 @@ impl DungeonArea {
                 let pos = self.slot(level, next).map_or([0, 0], |s| s.pos);
                 match arrival {
                     special::Arrival::Leave => {
-                        if self.event == 66 {
+                        // Japan's first disc leaves the door open.
+                        if self.event == 66 && !self.tables.volume.first() {
                             ban_area(save, [66, scene.dungeon, lv, nx]);
                         }
                         return -255;
@@ -2031,6 +2035,14 @@ impl DungeonArea {
                 }
             }
         }
+        wm.warp_flag = false;
+        if let Some((at, to)) = self.warp_from(level, here, next) {
+            wm.warp_flag = true;
+            self.position = at;
+            self.set_room_with(level, to, clear(level as i32, to as i32), rng);
+            self.room_enter = true;
+            return to as i32;
+        }
         let mut nxt = now;
         match d {
             dungeon::SOUTH => {
@@ -2055,6 +2067,22 @@ impl DungeonArea {
         self.set_room_with(level, next, clear(level as i32, next as i32), rng);
         self.room_enter = true;
         next as i32
+    }
+
+    /// The warp behind the door of story room (`floor`, `here`) to `next`
+    /// (`GotoNextRoom` 0x005cbda4): where the party comes out and in which
+    /// room. The first side that leads there and has a flag names the warp
+    /// point, the east and west sides by each other's flag. The point's w is
+    /// `SetEventData`'s unwritten stack word, a pointer (OUT 0x00e1d9f0), so
+    /// 0 to the EE's floats; area 52's is set 0.
+    pub fn warp_from(&self, floor: usize, here: usize, next: usize) -> Option<(V4, usize)> {
+        let edit = self.edit?;
+        let row = edit.rooms.iter().find(|r| (r.floor, r.index) == (floor as i32, here as i32))?;
+        let [n, s, e, w] = row.side_flags;
+        let sides = [(n, n), (s, s), (e, w), (w, e)];
+        let (_, (_, flag)) = row.next.into_iter().zip(sides).find(|&(to, (own, _))| own != 0 && to == next as i32)?;
+        let (_, [x, y, z], room) = warp_points(edit).filter(|&(slot, ..)| slot as i32 == flag - 1).last()?;
+        Some(([x, y, z, 0], room as usize))
     }
 
     /// An event room's arrival (`GotoNextRoom`'s area branches, and
@@ -2094,7 +2122,7 @@ impl DungeonArea {
         wm: &mut WorldMan,
         rng: &mut dungeon::Rng,
     ) -> Option<Exit> {
-        let r = self.goto_next_room_with(pos, scene, clear, save, rng);
+        let r = self.goto_next_room(pos, scene, clear, save, wm, rng);
         let keep = -2;
         match r {
             -100 => None,
@@ -2218,11 +2246,11 @@ impl DungeonArea {
     fn room_slot_taken(&self, here: Option<usize>) -> bool {
         // `room[10][15]` at +0x2f230 on Infection, `room[15][15]` at +0x438
         // from Mutation on.
-        let rows = if self.tables.volume == 1 { 10 } else { 15 };
+        let rows = if self.tables.volume.later() { 15 } else { 10 };
         match here {
             Some(h) => self.room_at == Some((self.level, h)) && self.room.is_some(),
             None if self.level + 1 < rows => false,
-            None if self.tables.volume == 1 => {
+            None if !self.tables.volume.later() => {
                 self.floors.first().and_then(|f| f.rooms.first()).is_some_and(|r| r.rotate != 0)
             }
             None => true,
@@ -2527,12 +2555,11 @@ impl DungeonArea {
     /// dungeon: its type, the story rows, the slots of [`Self::gim_slots`],
     /// each room's turn, `lakeFlag` (the lake types), and `WORLD_MAN`'s
     /// `timeSym` ([`crate::area::WorldMan::time_sym`]), `GetFieldAttrb()`
-    /// and `GetFood()` (by the dungeon's type: 34-37 for types 0-7 in fours,
-    /// 33 for the lakes, else 23).
+    /// and `GetFood()` (`dungeon_food`).
     pub fn dungeon_gims(&mut self, field_attr: i32, time_sym: bool) -> piney_battle::enemy::entry::DungeonGims {
         use piney_battle::enemy::entry::{DungeonGims, EditGim, EditRoom};
         let slots = self.gim_slots();
-        let food = self.def.food;
+        let food = piney_battle::enemy::entry::dungeon_food(self.dtype);
         let edit = self.edit.map(|e| {
             e.gimmicks
                 .iter()
@@ -2880,6 +2907,31 @@ mod tests {
             let room = d.room.as_ref().unwrap();
             let drawn = room.objects.iter().filter(|o| d.rooms.obj_models.contains_key(&o.target)).count();
             assert!(drawn > 0, "field {field}: the statue room's pieces");
+        }
+    }
+
+    /// A lake has box places (`OBJ_0ppi*`) for its food, up to six of
+    /// them and some lakes none; another field kind's dungeon always has.
+    #[test]
+    fn lakes_have_box_places() {
+        for (volume, disc) in Volume::PLAYED.into_iter().map(|v| (v, v.dir())) {
+            let Some(archive) = crate::town::tests::archive_of(disc) else { continue };
+            let boxes = |field_type: u32| {
+                (0..8u32).map(move |n| (field_type, n.wrapping_mul(0x9e37_79b9) & 0x7fff_ffff)).map(
+                    |(field_type, s)| {
+                        let dungeon_seed = [s, s ^ 0x55, s ^ 0xaa];
+                        let wm =
+                            WorldMan { field_type, dungeon_seed, level_max: 3, room_max: 7, ..WorldMan::default() };
+                        let mut scene = Scene::init(volume);
+                        scene.area = 2;
+                        let mut d = DungeonArea::new(&archive, &wm, &scene, &mut dungeon::Rng::new(0)).unwrap();
+                        d.gim_slots().iter().filter(|s| s.kind == 0).count()
+                    },
+                )
+            };
+            let lakes: Vec<usize> = boxes(4).collect();
+            assert!(lakes.contains(&0) && lakes.iter().any(|&n| n > 3), "{disc}: {lakes:?}");
+            assert!(boxes(0).all(|n| n > 6), "{disc}");
         }
     }
 

@@ -14,10 +14,11 @@ use crate::Request;
 use crate::ctrl::{Cont, Ctx, Flow, MenuCtrl, SE_BACK, SE_OK};
 use crate::menus::breeder::{FOODS, Grunty, IMP_ITEM_LIST, SAVE_GROWTH, make_signed_num};
 use crate::menus::personal;
-use crate::menus::system::{extract_menu, str_cat};
-use crate::spr::{font_type, set_clm};
+use crate::menus::system::extract_menu;
+use crate::spr::{font_type, slot_rows};
 use crate::talk::{self, MenuTail, TalkReq, Then};
 use crate::window::disp_square;
+use piney_desktop::draw::kanji::slots::push_slot;
 
 /// What the menus do after a breath.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -86,7 +87,7 @@ pub fn norainu_menu(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
             let mut buf = Vec::new();
             for k in m.lists[i].items.clone() {
                 let name = m.lists.get(k.max(0) as usize).map(|l| l.name.clone()).unwrap_or_default();
-                str_cat(&mut buf, &name, 16);
+                push_slot(x.texts.volume, &mut buf, &name);
             }
             extract_menu(m, buf);
             if m.first_time != 0 {
@@ -206,7 +207,7 @@ pub fn otonainu_menu(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
             let mut buf = Vec::new();
             for k in m.lists[i].items.clone() {
                 let name = m.lists.get(k.max(0) as usize).map(|l| l.name.clone()).unwrap_or_default();
-                str_cat(&mut buf, &name, 16);
+                push_slot(x.texts.volume, &mut buf, &name);
             }
             extract_menu(m, buf);
             if m.first_time != 0
@@ -280,7 +281,7 @@ pub fn inu_menu(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
             let mut buf = Vec::new();
             for k in m.lists[i].items.clone() {
                 let name = m.lists.get(k.max(0) as usize).map(|l| l.name.clone()).unwrap_or_default();
-                str_cat(&mut buf, &name, 16);
+                push_slot(x.texts.volume, &mut buf, &name);
             }
             extract_menu(m, buf);
             if m.first_time != 0 {
@@ -449,7 +450,7 @@ pub fn inu_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
     let s0 = &mut m.setting[0];
     s0.set_colour(7);
     s0.set_alpha(a);
-    set_clm(s0, 16, 0, 0, 1);
+    slot_rows(s0);
     m.setting_text[0] = x.texts.talk.breeder.status_rows.clone();
     for k in 0..6 {
         let s0 = &mut m.setting[0];

@@ -1,12 +1,45 @@
 //! Optional window measurements for the Deck. No fences, per-frame I/O,
-//! screen contents, pad input or player data. Resolve after three minutes or on exit.
+//! screen contents, pad input or player data. Resolve after six minutes or on exit.
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::time::{Duration, Instant};
 
 mod draw_timer;
 
+/// CPU-side windows within the existing tick. No pad state, strings
+/// from the game, or file paths are captured.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Stages {
+    pub step: Duration,
+    pub interpolate: Duration,
+    pub render: Duration,
+    pub feedback: Duration,
+    pub speed: &'static str,
+    pub context: &'static str,
+    pub decision: &'static str,
+    pub snow: usize,
+    pub motion: crate::deck::Motion,
+    upload: piney_render::canvas::UploadStats,
+    npcs: Option<usize>,
+    distance: Option<u32>,
+    movement: Option<u32>,
+    shadow_count: usize,
+    shadow_triangles: usize,
+    shadow_size: (u16, u16),
+    shadow_changed: Option<bool>,
+    texture_bytes: Option<u64>,
+    file_bytes: Option<u64>,
+    pipelines: Option<usize>,
+    vertices: Option<usize>,
+    late: Duration,
+    cpu: u64,
+}
+
 pub(crate) struct Trace {
+    pub stages: Stages,
+    last_position: Option<[f32; 2]>,
+    last_shadow: Option<u64>,
+    cpu_begin: f64,
     timer: Option<draw_timer::Timings>,
     wait: Duration,
     ready: Option<Duration>,
@@ -23,6 +56,7 @@ pub(crate) struct Trace {
 }
 
 struct Row {
+    stages: Stages,
     wait: Duration,
     ready: Option<Duration>,
     models: Option<(usize, usize)>,
@@ -61,6 +95,10 @@ impl Trace {
             load: load::Sampler::requested(),
             file,
             timer: None,
+            stages: Stages::default(),
+            last_position: None,
+            last_shadow: None,
+            cpu_begin: 0.0,
             wait: Duration::ZERO,
             ready: None,
             models: None,
@@ -77,15 +115,66 @@ impl Trace {
         self.timer = draw_timer::Timings::new(gpu);
     }
 
+    pub(crate) fn nearby(&mut self, sample: Option<([f32; 2], usize, Option<u32>)>) {
+        let Some((pos, count, distance)) = sample else {
+            self.last_position = None;
+            return;
+        };
+        self.stages.npcs = Some(count);
+        self.stages.distance = distance;
+        if let Some(old) = self.last_position.replace(pos) {
+            self.stages.movement = Some((pos[0] - old[0]).hypot(pos[1] - old[1]).round() as u32);
+        }
+    }
+
+    pub(crate) fn after_draw(&mut self, renderer: &dyn piney_render::Renderer) {
+        if self.models.is_none() {
+            return;
+        }
+        let canvas = renderer.canvas();
+        self.stages.upload = canvas.textures().upload_stats();
+        self.stages.vertices = Some(renderer.vertices());
+        // Avoid allocator reports and GPU readback in the hot path.
+        if self.rows.len().is_multiple_of(60) || self.stages.upload.files_created > 0 {
+            self.stages.texture_bytes = Some(canvas.textures().resident_bytes());
+            self.stages.file_bytes = Some(canvas.assets.held().1);
+            self.stages.pipelines = Some(renderer.counts().1);
+        }
+    }
+
     pub(crate) fn mark_draw(&mut self, renderer: &mut dyn piney_render::Renderer, frame: &piney_render::Frame) {
+        // Both the midpoint and the exact pose use the latest game's
+        // shadow packets. Compare their geometry, never the final image.
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hash = DefaultHasher::new();
         let mut count = 0;
         let mut with_nodes = 0;
         for c in &frame.cmds {
             if let piney_render::Cmd::Model(m) = c {
                 count += 1;
                 with_nodes += usize::from(!m.nodes.is_empty());
+            } else if let piney_render::Cmd::Shadow(sh) = c {
+                let s = &mut self.stages;
+                if s.shadow_count == 0 {
+                    s.shadow_size = (sh.width, sh.height);
+                }
+                s.shadow_count += 1;
+                (sh.width, sh.height, sh.darkness, sh.rect.map(f32::to_bits)).hash(&mut hash);
+                for tap in &sh.taps {
+                    tap.map(f32::to_bits).hash(&mut hash);
+                }
+                for g in &sh.groups {
+                    s.shadow_triangles += g.tris.len();
+                    (g.alpha, g.tris.len()).hash(&mut hash);
+                    for t in &g.tris {
+                        (t.xy, t.z, t.add).hash(&mut hash);
+                    }
+                }
             }
         }
+        let signature = (self.stages.shadow_count > 0).then(|| hash.finish());
+        self.stages.shadow_changed = self.last_shadow.zip(signature).map(|(a, b)| a != b);
+        self.last_shadow = signature;
         self.models = Some((count, with_nodes));
         if let Some(timer) = &mut self.timer {
             timer.mark(renderer, self.rows.len());
@@ -99,11 +188,13 @@ impl Trace {
         }
     }
 
-    pub(crate) fn start(&mut self, frame: u64) {
+    pub(crate) fn start(&mut self, frame: u64, slot: Instant) {
         self.models = None;
         self.wait = Duration::ZERO;
         self.ready = None;
         self.begin = Instant::now();
+        self.cpu_begin = super::cpu_ms();
+        self.stages = Stages { late: self.begin.saturating_duration_since(slot), ..Default::default() };
         self.origin.get_or_insert(self.begin);
         #[cfg(target_os = "linux")]
         if let Some(load) = &mut self.load {
@@ -115,6 +206,7 @@ impl Trace {
 
     pub(crate) fn ticked(&mut self) {
         self.ticked = Instant::now();
+        self.stages.cpu = ((super::cpu_ms() - self.cpu_begin) * 1000.0).round() as u64;
     }
 
     pub(crate) fn acquired(&mut self) {
@@ -125,6 +217,7 @@ impl Trace {
     pub(crate) fn end(&mut self, end: Instant, frame: u64, output: crate::deck::Output, missed: u32) -> bool {
         let at = self.begin - self.origin.unwrap_or(self.begin);
         self.rows.push(Row {
+            stages: self.stages,
             at,
             steps: frame.saturating_sub(self.before),
             tick: self.ticked - self.begin,
@@ -138,7 +231,7 @@ impl Trace {
             output,
             missed,
         });
-        self.rows.len() >= MAX || at >= Duration::from_secs(180)
+        self.rows.len() >= MAX || at >= Duration::from_secs(360)
     }
 }
 
@@ -157,7 +250,7 @@ impl Drop for Trace {
 fn write(out: &mut impl Write, rows: &[Row]) -> std::io::Result<()> {
     writeln!(
         out,
-        "start_us,interval_us,outside_redraw_us,game_steps,tick_draw_us,acquire_us,present_us,total_us,pose,models_interpolated,missed_slots,rigid_matches,handoff_wait_us,ready_us,finish_interval_us,canvas_gpu_us,model_draws,draws_with_nodes,snow_interpolated"
+        "start_us,interval_us,outside_redraw_us,game_steps,tick_draw_us,acquire_us,present_us,total_us,pose,models_interpolated,missed_slots,rigid_matches,handoff_wait_us,ready_us,finish_interval_us,canvas_gpu_us,model_draws,draws_with_nodes,snow_interpolated,speed,context,decision,step_us,interpolate_us,render_us,feedback_us,tick_cpu_us,slot_late_us,snow_visible,models_matched,arc_models,camera_turn_mdeg,camera_travel,npc_count,nearest_npc_xz,player_travel,no_partner,nonmutual,invalid_matrix,node_candidates,node_matched,shadow_passes,shadow_tris,shadow_width,shadow_height,shadow_changed,upload_hits,reserve_hits,reserve_saved_bytes,upload_new,upload_bytes,file_new,file_bytes,upload_expired,bypassed,evicted,budget_bytes,reserve_charged,reserve_payload,reserve_entries,upload_us,file_us,texture_bytes,ccs_bytes,pipelines,vertices"
     )?;
     let mut previous: Option<&Row> = None;
     for r in rows {
@@ -195,10 +288,74 @@ fn write(out: &mut impl Write, rows: &[Row]) -> std::io::Result<()> {
             write!(out, "{g}")?;
         }
         if let Some((models, nodes)) = r.models {
-            writeln!(out, ",{models},{nodes},{flakes}")?;
+            write!(out, ",{models},{nodes},{flakes}")?;
         } else {
-            writeln!(out, ",,,{flakes}")?;
+            write!(out, ",,,{flakes}")?;
         }
+        let s = &r.stages;
+        write!(
+            out,
+            ",{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+            s.speed,
+            s.context,
+            s.decision,
+            s.step.as_micros(),
+            s.interpolate.as_micros(),
+            s.render.as_micros(),
+            s.feedback.as_micros(),
+            s.cpu,
+            s.late.as_micros(),
+            s.snow,
+            s.motion.matched,
+            s.motion.curved,
+            s.motion.turn_mdeg,
+            s.motion.travel
+        )?;
+        macro_rules! col {
+            ($v:expr) => {{
+                write!(out, ",")?;
+                if let Some(n) = $v {
+                    write!(out, "{n}")?;
+                }
+            }};
+        }
+        col!(s.npcs);
+        col!(s.distance);
+        col!(s.movement);
+        let m = s.motion;
+        write!(out, ",{},{},{},{},{}", m.unmatched, m.ambiguous, m.invalid, m.skinned, m.skinned_matched)?;
+        let u = s.upload;
+        if r.models.is_some() {
+            write!(out, ",{},{},{},{}", s.shadow_count, s.shadow_triangles, s.shadow_size.0, s.shadow_size.1)?;
+            col!(s.shadow_changed.map(u8::from));
+            write!(
+                out,
+                ",{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                u.hits,
+                u.restored,
+                u.restored_bytes,
+                u.created,
+                u.created_bytes,
+                u.files_created,
+                u.file_bytes,
+                u.expired,
+                u.bypassed,
+                u.evicted,
+                u.budget,
+                u.charged,
+                u.payload,
+                u.entries,
+                u.upload_us,
+                u.file_us
+            )?;
+        } else {
+            write!(out, "{}", ",".repeat(21))?;
+        }
+        col!(s.texture_bytes);
+        col!(s.file_bytes);
+        col!(s.pipelines);
+        col!(s.vertices);
+        writeln!(out)?;
         previous = Some(r);
     }
     Ok(())
@@ -213,6 +370,7 @@ mod tests {
         let d = Duration::from_micros;
         let rows = [
             Row {
+                stages: Stages { speed: "1x", context: "field", decision: "midpoint", snow: 8, ..Default::default() },
                 at: d(0),
                 wait: d(0),
                 ready: Some(d(4320)),
@@ -227,6 +385,7 @@ mod tests {
                 missed: 0,
             },
             Row {
+                stages: Stages { speed: "3x", context: "field", decision: "fast", ..Default::default() },
                 at: d(16680),
                 wait: d(0),
                 ready: None,
@@ -244,6 +403,9 @@ mod tests {
         let mut csv = Vec::new();
         write(&mut csv, &rows).unwrap();
         let csv = String::from_utf8(csv).unwrap();
-        assert!(csv.ends_with("0,,,1,4000,300,40,4340,intermediate,4,0,2,0,4320,,1324,8,3,7\n16680,16680,12340,0,3,,,9,repeat,0,2,0,0,,,,,,0\n"));
+        assert!(csv.lines().all(|row| row.split(',').count() == 66));
+        let csv =
+            csv.lines().map(|line| line.split(',').take(33).collect::<Vec<_>>().join(",") + "\n").collect::<String>();
+        assert!(csv.ends_with("0,,,1,4000,300,40,4340,intermediate,4,0,2,0,4320,,1324,8,3,7,1x,field,midpoint,0,0,0,0,0,0,8,0,0,0,0\n16680,16680,12340,0,3,,,9,repeat,0,2,0,0,,,,,,0,3x,field,fast,0,0,0,0,0,0,0,0,0,0,0\n"));
     }
 }

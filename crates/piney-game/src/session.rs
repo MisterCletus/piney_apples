@@ -469,7 +469,7 @@ impl Session {
 impl Session {
     /// The run's options ([`SessionOptions`]) for this session.
     pub fn with_options(mut self, options: SessionOptions) -> Self {
-        self.options = options;
+        self.options = SessionOptions { voice: crate::mode::voice_given(self.env.volume, options.voice), ..options };
         self
     }
 
@@ -570,7 +570,7 @@ impl Session {
                             // The options kept across the parts win over
                             // the loaded save's.
                             if let Some(s) = self.settings.filter(|_| self.settings_path.is_some()) {
-                                s.apply(t.demo.save_mut());
+                                s.apply(t.demo.save_mut(), self.env.volume);
                             }
                             let save = t.demo.save();
                             self.events.push(Event::Volumes {
@@ -789,19 +789,50 @@ impl Mode for Session {
         Some(piney_world::draw::screen(&a.world().camera().world_screen))
     }
 
-    fn motion_scene(&self) -> Option<crate::deck::Scene> {
+    fn deck_nearby(&self) -> Option<([f32; 2], usize, Option<u32>)> {
         let Stage::Area(a) = &self.stage else { return None };
-        if !self.stage_playing()
-            || self.pause.is_some()
-            || self.frame_rate() != 2
-            || a.ui().menu_type() != -1
-            || a.scene_change().is_some()
-            || self.archive().is_some()
-        {
-            return None;
+        let w = a.world();
+        let [x, _, z, _] = w.kite().pos().map(f32::from_bits);
+        let mut count = 0;
+        let mut closest = f32::INFINITY;
+        if let Some(npcs) = w.cast().npcs() {
+            for n in npcs.iter().filter(|n| n.core().entry.disp_sw) {
+                let [nx, _, nz, _] = n.core().ch.pos.map(f32::from_bits);
+                count += 1;
+                closest = closest.min((nx - x).powi(2) + (nz - z).powi(2));
+            }
+        }
+        Some(([x, z], count, closest.is_finite().then(|| closest.sqrt().round() as u32)))
+    }
+
+    fn motion_context(&self) -> Result<crate::deck::Scene, &'static str> {
+        if self.loading.is_some() {
+            return Err("loading");
+        }
+        if self.leaving.is_some() {
+            return Err("leaving");
+        }
+        let Stage::Area(a) = &self.stage else { return Err("outside_area") };
+        if !self.stage_playing() {
+            return Err("setup");
+        }
+        if self.pause.is_some() {
+            return Err("pause");
+        }
+        if self.frame_rate() != 2 {
+            return Err("native_rate");
+        }
+        if a.ui().menu_type() != -1 {
+            return Err("menu");
+        }
+        if a.scene_change().is_some() {
+            return Err("transition");
+        }
+        if self.archive().is_some() {
+            return Err("stream");
         }
         let s = a.world().scene();
-        Some([s.area, s.server, s.town, s.field, s.dungeon, s.floor])
+        Ok([s.area, s.server, s.town, s.field, s.dungeon, s.floor])
     }
 
     fn frame_rate(&self) -> u32 {

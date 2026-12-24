@@ -23,7 +23,7 @@ use std::collections::HashMap;
 
 use piney_data::light::set_color;
 use piney_data::names;
-use piney_data::volume::Volume;
+use piney_data::volume::{Game, Revision, Volume};
 use piney_data::vu0;
 
 use crate::draw::DrawRec;
@@ -41,8 +41,8 @@ pub const SLOTS: usize = 1024;
 /// WaveShock's animation), and on Quarantine Corbenik's (its effects'
 /// clumps).
 pub fn files(volume: Volume) -> &'static [&'static str] {
-    match volume {
-        Volume::Qua => &["xeffect", piney_battle::boss::corbenik::FILE],
+    match volume.game() {
+        Game::Quarantine => &["xeffect", piney_battle::boss::corbenik::FILE],
         _ => &["xeffect"],
     }
 }
@@ -1300,15 +1300,12 @@ pub(crate) fn explode2(cx: &mut Cx, t: &Tables, pos: V4) {
 /// too); Outbreak's and Quarantine's inline `cvt.w.s`, which keeps a
 /// negative as its two's complement.
 fn to_uint(v: F, volume: Volume) -> u32 {
-    match volume {
-        Volume::Inf | Volume::Mut => fptoui(v),
-        Volume::Out | Volume::Qua => {
-            if ee::le(0x4f00_0000, v) {
-                ee::to_int(ee::sub(v, 0x4f00_0000)) as u32 | 0x8000_0000
-            } else {
-                ee::to_int(v) as u32
-            }
-        }
+    if volume.revision() < Revision::Out {
+        fptoui(v)
+    } else if ee::le(0x4f00_0000, v) {
+        ee::to_int(ee::sub(v, 0x4f00_0000)) as u32 | 0x8000_0000
+    } else {
+        ee::to_int(v) as u32
     }
 }
 
@@ -1639,30 +1636,6 @@ impl Dead {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// `ccEffSamonRing::SetModel`'s sets: Skeith's 35, Innis's images'
-    /// 191 and 193 and its fall's 192, Magus's leaf's 195; the file each
-    /// long number reads; the clump with no palette (34); none past them.
-    #[test]
-    fn the_rings_models() {
-        let m = |n: i32| ring_model(n).map(|m| (m.file, m.clump, m.clut));
-        let c = |a: &str, b: &str| Some((a.to_string(), b.to_string()));
-        assert_eq!(m(35), Some(("particle", names::CMP_X033.into(), c(names::CLT_X033, names::CLT_X033))));
-        assert_eq!(m(191), Some(("xeffect", names::CMP_X037.into(), c(names::CLT_X037, names::CLT_X037C1))));
-        assert_eq!(m(192), Some(("xeffect", names::CMP_X037.into(), c(names::CLT_X037, names::CLT_X037C2))));
-        assert_eq!(m(195), Some(("xeffect", names::CMP_X037.into(), c(names::CLT_X037, names::CLT_X037C5))));
-        assert_eq!(m(190), Some(("xeffect", names::CMP_X037.into(), c(names::CLT_X037, names::CLT_X037))));
-        assert_eq!(m(34), Some(("particle", names::CMP_X032.into(), None)));
-        assert_eq!(m(170), Some(("particle", names::CMP_X031.into(), c(names::CLT_X031, names::CLT_X031C2))));
-        assert_eq!(m(200), Some(("xeffect", names::CMP_X038.into(), c(names::CLT_X003, names::CLT_X003C3))));
-        assert_eq!(m(162), Some(("xeffect", names::CMP_X030.into(), c(names::CLT_X030, names::CLT_X030C1))));
-        assert!(ring_model(36).is_none() && ring_model(182).is_none() && ring_model(204).is_none());
-    }
-}
-
 use piney_battle::boss::{Follow, Fx as BFx};
 
 /// What the fight's rules left this frame for the boss effects' pictures
@@ -1758,5 +1731,29 @@ impl BossEff {
             BossEff::Needles(m) => draw(&mut **m, ctrl, cx, t, src),
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `ccEffSamonRing::SetModel`'s sets: Skeith's 35, Innis's images'
+    /// 191 and 193 and its fall's 192, Magus's leaf's 195; the file each
+    /// long number reads; the clump with no palette (34); none past them.
+    #[test]
+    fn the_rings_models() {
+        let m = |n: i32| ring_model(n).map(|m| (m.file, m.clump, m.clut));
+        let c = |a: &str, b: &str| Some((a.to_string(), b.to_string()));
+        assert_eq!(m(35), Some(("particle", names::CMP_X033.into(), c(names::CLT_X033, names::CLT_X033))));
+        assert_eq!(m(191), Some(("xeffect", names::CMP_X037.into(), c(names::CLT_X037, names::CLT_X037C1))));
+        assert_eq!(m(192), Some(("xeffect", names::CMP_X037.into(), c(names::CLT_X037, names::CLT_X037C2))));
+        assert_eq!(m(195), Some(("xeffect", names::CMP_X037.into(), c(names::CLT_X037, names::CLT_X037C5))));
+        assert_eq!(m(190), Some(("xeffect", names::CMP_X037.into(), c(names::CLT_X037, names::CLT_X037))));
+        assert_eq!(m(34), Some(("particle", names::CMP_X032.into(), None)));
+        assert_eq!(m(170), Some(("particle", names::CMP_X031.into(), c(names::CLT_X031, names::CLT_X031C2))));
+        assert_eq!(m(200), Some(("xeffect", names::CMP_X038.into(), c(names::CLT_X003, names::CLT_X003C3))));
+        assert_eq!(m(162), Some(("xeffect", names::CMP_X030.into(), c(names::CLT_X030, names::CLT_X030C1))));
+        assert!(ring_model(36).is_none() && ring_model(182).is_none() && ring_model(204).is_none());
     }
 }

@@ -4,6 +4,8 @@
 use std::path::PathBuf;
 
 use piney_data::iso::Iso;
+use piney_data::save::bag;
+use piney_data::volume::Volume;
 use piney_demo::Phase;
 use piney_demo::opening::act;
 use piney_input::{Buttons, Raw};
@@ -114,12 +116,19 @@ fn to_menu(s: &mut Session, pad: &mut Pad, mut each: impl FnMut(Vec<Event>)) {
     }
 }
 
+/// The button that confirms on a disc fresh from the shop: Cross, on
+/// Japan's Circle.
+pub(super) fn confirm(v: Volume) -> Buttons {
+    v.region().pick(Buttons::CROSS, Buttons::CIRCLE)
+}
+
 /// NEWGAME from the menu (Up from DATALOAD, then OK), to the desktop's
 /// setup.
 fn new_game(s: &mut Session, pad: &mut Pad) {
     to_menu(s, pad, drop);
     // The menu's fade-in.
-    run(s, pad, 0..40, &[(20, Buttons::UP), (30, Buttons::CROSS)]);
+    let ok = confirm(s.env.volume);
+    run(s, pad, 0..40, &[(20, Buttons::UP), (30, ok)]);
     let mut n = 0;
     while title(s).is_some() {
         press(s, pad, Buttons::NONE);
@@ -310,7 +319,7 @@ fn mutation_power_on_to_the_desktop() {
 #[ignore]
 fn volume_sound_survey() {
     let only = std::env::var("PINEY_SURVEY_ONLY").ok();
-    for disc in piney_data::volume::Volume::ALL.map(piney_data::volume::Volume::dir) {
+    for disc in piney_data::volume::Volume::PLAYED.map(piney_data::volume::Volume::dir) {
         if only.as_deref().is_some_and(|o| o != disc) {
             continue;
         }
@@ -694,7 +703,7 @@ fn load_from_the_card() {
     }
     let dir = empty_card();
     let mut card = FilesCard::slot1(piney_data::volume::Volume::Inf, &dir);
-    assert!(card.make_dir(0));
+    assert!(card.make_dir(0).is_ok());
     let mut data = SaveState::fresh().save.bytes().to_vec();
     data[0x8400..0x8404].copy_from_slice(&123_456i32.to_le_bytes());
     let sum = data.iter().fold(0u16, |s, &b| s.wrapping_add(u16::from(b)));
@@ -974,8 +983,12 @@ fn title_screen_resets() {
         (190, Buttons::UP),
         (210, Buttons::CROSS),
     ]);
+    s.save_mut().unwrap().set_i16(offset::SCREEN_X, -12);
     run(&mut s, &mut pad, 0..300, &presses);
-    assert!(title(&s).is_some_and(|t| t.movie.is_none()), "{}", Mode::title(&s));
+    let t = title(&s).unwrap_or_else(|| panic!("{}", Mode::title(&s)));
+    assert!(t.movie.is_none());
+    // `Init(1)` leaves the options as the player had them.
+    assert_eq!((t.demo.save().i16(offset::SCREEN_X), t.demo.save().i32(offset::PLAY_TIME)), (-12, 0));
 }
 
 /// The story player on the desktop, a press every twelfth frame: the
@@ -1562,7 +1575,7 @@ fn town_row(w: &crate::mode::area::AreaMode, town: i32) -> Option<usize> {
     let flag = i32::from(save.i16(TOWN_MOVE_FLAG));
     // The gate's town 4 is town 5 while `eventStatus[51]` is set (from
     // Mutation on: `GtTownMenu`'s warp, Quarantine's event 301).
-    let five = w.world().volume() != piney_data::volume::Volume::Inf && save.event_status(51) != 0;
+    let five = w.world().volume().later() && save.event_status(51) != 0;
     let lands = |t: i32| if t == 4 && five { 5 } else { t };
     (0..5).filter(|&t| flag & (1 << t) != 0 && t != here).position(|t| lands(t) == town)
 }
@@ -2876,7 +2889,7 @@ fn town_jumps_keep_the_music() {
                     a.bgm_ctrl(w);
                 }
                 Event::GameStart => a.game_start(),
-                Event::GameInterrupt => a.game_interrupt(),
+                Event::GameInterrupt { replaced } => a.game_interrupt(replaced),
                 Event::AllSoundOff => a.all_sound_off(),
                 Event::SceneSound(sc) => a.scene_sound(&sc),
                 Event::GameArea(n) => a.set_game_area(n),
@@ -5659,7 +5672,6 @@ fn story_4_end_sound_log() {
 /// with trap 0 put 250 east of Kite (`World::put_box`), and a
 /// Fortune Wire in the bag. The session, the frame count and the box.
 fn story_4_with_box(row: i32) -> Option<(Session, u64, usize)> {
-    use piney_event::state::ScriptSave as _;
     let (mut s, f) = story_4_first_room()?;
     let Stage::Area(a) = &mut s.stage else { return None };
     if a.in_town() {
@@ -5671,7 +5683,8 @@ fn story_4_with_box(row: i32) -> Option<(Session, u64, usize)> {
     pos[0] = (f32::from_bits(pos[0]) + 250.0).to_bits();
     let b = w.put_box(row, pos, 0, 0xa_0001, 0)?;
     if piney_battle::rules::item::get_item_num(&w.state().save, 0, 13, 0) == 0 {
-        w.state_mut().save.add_item(0, 13, 0, 1);
+        let order = bag::category_order(Volume::Inf);
+        bag::add_item(&mut w.state_mut().save, &order, 0, 13, 0, 1);
     }
     Some((s, f, b))
 }
@@ -6027,7 +6040,6 @@ struct Opened {
 /// box (row 1, trap 0), pressed until its item comes.
 fn open_with_rule(wire: bool) -> Option<Opened> {
     use crate::mode::Mode as _;
-    use piney_event::state::ScriptSave as _;
     let (mut s, mut f, b) = story_4_with_box(1)?;
     let mut c = piney_rules::Config::default();
     c.apply_line("rule fortune_wire on").unwrap();
@@ -6037,7 +6049,7 @@ fn open_with_rule(wire: bool) -> Option<Opened> {
         let w = a.world_mut();
         if !wire {
             let n = piney_battle::rules::item::get_item_num(&w.state().save, 0, 13, 0);
-            w.state_mut().save.del_item(0, 13, 0, n as i16);
+            bag::del_item(&mut w.state_mut().save, 0, 13, 0, n);
         }
         let save = &w.state().save;
         let k = w.combat().kite.unwrap();
@@ -6448,6 +6460,7 @@ mod data_bug;
 
 /// Issue #51: out of a dungeon by the Sprite Ocarina or the stairs.
 mod ocarina;
+mod warp_doors;
 
 /// Issue #49: a foe's immunity in its target window.
 mod tolerance;

@@ -3,8 +3,8 @@
 //! (numbers in hex), one JSON line back: `open WHO TEXT-HEX` (OpenChat),
 //! `close` (CloseChat) and `disp STILL PLAYER [WHO LISTED ON X Y]...`
 //! (Disp(still) with the speakers where they are: the slots, the window's
-//! cells and the texts). The one argument is the disc's `volumeNum` (1-4),
-//! whose glyphs the texts are measured with.
+//! cells and the texts). The one argument is the disc's directory
+//! (`Volume::dir`), whose glyphs the texts are measured with.
 
 use std::io::BufRead;
 
@@ -35,11 +35,10 @@ enum Req {
 }
 
 fn main() {
-    let mut chat = ChatMsg::new();
     let names = Names::default();
-    let volume =
-        std::env::args().nth(1).and_then(|n| Volume::from_number(n.parse().ok()?)).expect("the disc's volumeNum, 1-4");
+    let volume = std::env::args().nth(1).and_then(|d| Volume::from_dir(&d)).expect("the disc's directory");
     let fonts = Fonts::bare(volume);
+    let mut chat = ChatMsg::new(volume);
     for line in std::io::stdin().lock().lines() {
         match Req::parse(&line.unwrap()).expect("a request") {
             Req::Open { who, text } => {

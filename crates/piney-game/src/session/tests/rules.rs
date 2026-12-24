@@ -165,7 +165,7 @@ fn a_rule_s_switch_replays_from_a_pad_log() {
 /// save's hash, Helba's mail being the only difference.
 #[test]
 fn no_rule_on_plays_as_main() {
-    for disc in piney_data::volume::Volume::ALL.map(piney_data::volume::Volume::dir) {
+    for disc in piney_data::volume::Volume::PLAYED.map(piney_data::volume::Volume::dir) {
         let iso = crate::check_image(disc);
         if !iso.exists() {
             eprintln!("{disc}.iso not present; skipped");
@@ -271,7 +271,7 @@ fn save_state_to(dir: &Path, volume: Volume, file: i32, state: &piney_desktop::S
     use piney_desktop::card::{FilesCard, MemoryCard, PortState};
     let mut card = FilesCard::slot1(volume, dir);
     if card.check_port(0) != PortState::Ready {
-        assert!(card.make_dir(0));
+        assert!(card.make_dir(0).is_ok());
     }
     let mut sys = SaveSys::new(volume);
     sys.info.copy_from_slice(&card.read_index(0, volume.number()).unwrap());
@@ -293,7 +293,7 @@ fn desktop_state(s: &mut Session) -> piney_desktop::SaveState {
 /// Old Worlds off, the PS2's save has no port mail on any volume.
 #[test]
 fn helba_s_mail_is_carried_infection_to_quarantine() {
-    if !Volume::ALL.into_iter().all(piney_data::store::has_tables) {
+    if !Volume::AMERICAN.into_iter().all(piney_data::store::has_tables) {
         eprintln!("skipped: no tables");
         return;
     }

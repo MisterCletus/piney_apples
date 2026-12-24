@@ -19,7 +19,7 @@ pub const DUST_LIFE: i32 = 30;
 pub const DUST_TEX: i32 = 109;
 
 /// One puff of `effSmoke`: at `pos` flying `v`, size `s`, up to `life`
-/// frames, texture `t`, and its fades' `(in, out)` steps.
+/// frames, texture `t` by America's number, and its fades' `(in, out)` steps.
 #[derive(Clone, Copy, Debug)]
 pub struct Puff {
     pub pos: V4,
@@ -68,6 +68,7 @@ fn smoke(cx: &mut Cx, puff: Puff, dist: bool) -> bool {
     let cut = ee::div(ee::mul(ee::mul(0x3f00_0000, l), ee::from_int(rn % 101)), 0x42c8_0000);
     let life = ee::to_int(ee::sub(l, cut));
     let smoke = cx.particles.statics[0];
+    let t = cx.assets.texture(t);
     let Some(k) = particle::cc_particle_setup(cx, t, pos, life as i16, 0, smoke) else { return false };
     let p = &mut cx.particles.slots[k];
     if !dist {
@@ -161,7 +162,7 @@ pub fn eff_paw_smoke(cx: &mut Cx, feet: [V4; 2], dirc_z: F, speed: F) -> bool {
     if NO_DUST.contains(&a) {
         return false;
     }
-    let t = if DARK.contains(&a) { 4 } else { 133 };
+    let t = if DARK.contains(&a) { 4 } else { cx.assets.texture(133) };
     let k = cx.host.rand() % 5;
     let y = ee::mul(0x3dcc_cccd, ee::mul(ee::mul(0x3d19_999a, ee::mul(0xbf80_0000, speed)), ee::from_int(10 - k)));
     let v = ee::apply(&m, [0, y, 0, ONE]);

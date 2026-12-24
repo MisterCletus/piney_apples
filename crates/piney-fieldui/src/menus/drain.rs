@@ -7,7 +7,8 @@
 //! [`crate::FieldUi::drain_side_effect`]. `waitCount` is only zeroed at 0's
 //! start. The steps are in docs/engine/field-ui.md (Data Drain).
 
-use piney_event::ScriptSave;
+use piney_data::save::bag;
+use piney_data::volume::Revision;
 
 use crate::ctrl::{After, Cont, Ctx, Flow, MenuCtrl};
 use crate::menus::personal::{check, check_fade, delete_fade};
@@ -141,7 +142,7 @@ pub fn data_drain_menu(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
         0 => {
             // From Outbreak `pauseFlag` is set until the rules (OUT gcmn
             // 0x0054c574, 0x0054cecc; QUA 0x0043ee84, 0x0043f7dc).
-            if x.texts.volume >= piney_data::volume::Volume::Out {
+            if x.texts.volume.revision() >= piney_data::volume::Revision::Out {
                 x.req.push(Request::PauseFlag(true));
             }
             m.data_drain = DrainState { fade: m.menu_fade.entry_fade(25, 0, 0x8000_0000), ..DrainState::default() };
@@ -256,10 +257,18 @@ const INF_MOVIES: Movies =
     Movies { small: 109, middle: 110, large: 111, by_id: [18, 37, 44, 67, 69, 111, 111, 100], other: 111 };
 const LATER_MOVIES: Movies =
     Movies { small: 115, middle: 116, large: 117, by_id: [18, 37, 44, 67, 69, 96, 100, 106], other: 117 };
+/// Japan's Vol. 1 (gcmn 0x004e3dac - 0x004e3e64) numbers the last streams
+/// for itself and names only ids 0-2.
+const INF_JP_MOVIES: Movies =
+    Movies { small: 94, middle: 95, large: 96, by_id: [18, 37, 44, 96, 96, 96, 96, 96], other: 96 };
 
 impl Movies {
     fn of(volume: piney_data::volume::Volume) -> &'static Movies {
-        if volume == piney_data::volume::Volume::Inf { &INF_MOVIES } else { &LATER_MOVIES }
+        match volume.revision() {
+            Revision::InfJp => &INF_JP_MOVIES,
+            _ if volume.later() => &LATER_MOVIES,
+            _ => &INF_MOVIES,
+        }
     }
 }
 
@@ -342,7 +351,7 @@ fn rules(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
     x.target = None;
     x.target_prev = None;
     x.req.push(Request::TargetsCleared);
-    if x.texts.volume >= piney_data::volume::Volume::Out {
+    if x.texts.volume.revision() >= piney_data::volume::Revision::Out {
         x.req.push(Request::PauseFlag(false));
     }
     x.req.push(Request::WorldHidden(false));
@@ -367,8 +376,14 @@ fn run(m: &mut MenuCtrl, x: &mut Ctx, r: Resume) -> Flow {
         Resume::Black(1) => wait(Resume::Black(0)),
         Resume::Black(_) => {
             delete_fade(m, m.data_drain.fade);
-            // A boss takes EntryAffect(21) from Kite before the movie.
-            if let Some(t) = x.target.as_ref().filter(|t| t.is(0x80)) {
+            if x.texts.volume.first() {
+                // Japan's Vol. 1: the cancel button held skips the movie,
+                // and a boss is not asked.
+                if x.pad.direct.bits() & x.save.cancel() != 0 {
+                    return rules(m, x);
+                }
+            } else if let Some(t) = x.target.as_ref().filter(|t| t.is(0x80)) {
+                // A boss takes EntryAffect(21) from Kite before the movie.
                 x.req.push(Request::Affect { target: t.handle, kind: 21 });
             }
             match movie(x) {
@@ -407,7 +422,8 @@ fn run(m: &mut MenuCtrl, x: &mut Ctx, r: Resume) -> Flow {
                 if side.id != 29 {
                     let line = t.warn((side.id + 2).clamp(0, 33) as usize);
                     open_info(m, x, &title, Some(&line));
-                } else if side.lost >= 0 {
+                } else if side.lost >= i32::from(x.texts.volume.first()) {
+                    // Japan's Vol. 1 takes item code 0 for nothing lost.
                     let mut line = x.texts.items.item_name(side.lost >> 16, side.lost & 0xffff);
                     line.extend_from_slice(&t.warn(31));
                     open_info(m, x, &title, Some(&line));
@@ -449,12 +465,13 @@ fn change_info(m: &mut MenuCtrl, x: &Ctx, k: usize) {
 /// drops through 67.
 fn evolve(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
     // `pauseFlag` cleared again (OUT gcmn 0x0054e854, QUA 0x00441164).
-    if x.texts.volume >= piney_data::volume::Volume::Out {
+    if x.texts.volume.revision() >= piney_data::volume::Revision::Out {
         x.req.push(Request::PauseFlag(false));
     }
     let (stage, item) = piney_battle::rules::drain::evolution(&mut x.save.save, x.texts.volume.number());
     if let Some(code) = item {
-        x.save.save.add_item(0, (code >> 16) as i16, (code & 0xffff) as i16, 1);
+        let order = x.texts.pers.category_order;
+        bag::add_item(&mut x.save.save, &order, 0, code >> 16, code & 0xffff, 1);
         crate::items::got(code >> 16, code & 0xffff, 1, piney_events::Source::Drain);
     }
     let Some(stage) = stage else {

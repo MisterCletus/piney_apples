@@ -14,16 +14,15 @@ use std::io::BufRead;
 use piney_battle::rand::Genrand;
 use piney_data::archive::Archive;
 use piney_data::iso::Iso;
-use piney_data::volume::Volume;
 use piney_effect::draw::{Camera, DrawRec};
 use piney_effect::eff::Eff;
-use piney_effect::effect::thunder::{Effect2, ThunderBolt, ThunderData};
+use piney_effect::effect::thunder::{Effect2, Lightning, ThunderBolt, ThunderData};
 use piney_effect::effect::{Burst, Effect, Obj};
 use piney_effect::element::ElmPtr;
 use piney_effect::element::drawelm::{AnmObj, DrawElm, DrawKind};
 use piney_effect::element::{Animate, Base, Element};
 use piney_effect::files::ObjRef;
-use piney_effect::particle::Generator;
+use piney_effect::particle::{GenRef, Generator};
 use piney_effect::spell::Spell;
 use piney_effect::spell::summoned::{SummonKind, Summoned};
 use piney_effect::spell::upheaval::{MngrKind, PartKind};
@@ -64,6 +63,8 @@ struct Probe {
     area: (i32, i32, i32),
     ground: u32,
     chars: HashMap<CharRef, Char>,
+    /// Every generator started since the reset.
+    started: Vec<GenRef>,
 }
 
 impl Probe {
@@ -77,6 +78,7 @@ impl Probe {
             area,
             ground: 0,
             chars: HashMap::new(),
+            started: Vec::new(),
         }
     }
 
@@ -305,7 +307,9 @@ fn draw(fx: &Effects, d: &DrawRec) -> String {
     }
 }
 
-fn event(e: &Event) -> Option<String> {
+/// `first`: Vol. 1 of Japan's damage calls do not say which spell counts.
+fn event(e: &Event, first: bool) -> Option<String> {
+    let of = |spell: &u32| if first { "null".to_owned() } else { spell.to_string() };
     Some(match e {
         Event::Sound3d { se, pos } => format!("[\"se3d\", {se}, {}]", list(pos)),
         Event::Sound { se } => format!("[\"se\", {se}]"),
@@ -314,13 +318,14 @@ fn event(e: &Event) -> Option<String> {
         Event::Noise { bs } => format!("[\"noise\", {bs}]"),
         Event::SoundNote { se, note } => format!("[\"senote\", {se}, {note}]"),
         Event::SkillDamage { spell, attacker, target, sid } => {
-            format!("[\"damage\", {}, {}, {spell}, {sid}]", who(*attacker), who(*target))
+            format!("[\"damage\", {}, {}, {}, {sid}]", who(*attacker), who(*target), of(spell))
         }
         Event::SkillDamageAt { attacker, pos, ttype, sid } => {
             format!("[\"damage_at\", {}, {}, {ttype}, {sid}]", who(*attacker), list(pos))
         }
         Event::SkillDamage2 { spell, attacker, target, pos, ttype, sid } => {
-            format!("[\"damage2\", {}, {}, {}, {ttype}, {spell}, {sid}]", who(*attacker), who(*target), list(pos))
+            let (a, t, pos, spell) = (who(*attacker), who(*target), list(pos), of(spell));
+            format!("[\"damage2\", {a}, {t}, {pos}, {ttype}, {spell}, {sid}]")
         }
         Event::SkillRelease { .. } => return None,
         Event::Flash { time, color, rect } => format!("[\"flash\", {time}, {color}, {}]", list(rect)),
@@ -644,13 +649,16 @@ fn summoned(fx: &Effects, u: &Summoned) -> String {
             j.raw("m_smallThunderTbl", &arr(s.collect())).v("m_basePos", base_pos).i("m_shockSEOne", *shock_se_one);
         }
         SummonKind::Dark { bats, bat_generate_se, bat_shock_se, smoke_generate_se_one, balls, dark_ball } => {
+            // Vol. 1 of Japan keeps the curves' points in the world.
+            let first = fx.assets.volume.first();
+            let cps = if first { "cp" } else { "cpP" };
             let el = bats.as_ref().map_or("null".into(), |v| {
                 arr(v
                     .iter()
                     .map(|b| {
                         let mut k = J::new();
                         k.raw("elm", &draw_members(fx, &b.elm)).i("status", b.status).v("spP", &b.sp).v("epP", &b.ep);
-                        k.raw("cpP", &v2(&b.cp)).u("splineTime", b.t).i("timeMode", b.time_mode);
+                        k.raw(cps, &v2(&b.cp)).u("splineTime", b.t).i("timeMode", b.time_mode);
                         k.s()
                     })
                     .collect())
@@ -662,7 +670,8 @@ fn summoned(fx: &Effects, u: &Summoned) -> String {
                     .iter()
                     .map(|b| {
                         let mut k = J::new();
-                        k.raw("elm", &draw_members(fx, &b.elm)).v("spP", &b.sp).v("epP", &b.ep).v("cpP", &b.cp[0]);
+                        k.raw("elm", &draw_members(fx, &b.elm)).v("spP", &b.sp).v("epP", &b.ep);
+                        k.raw(cps, &if first { v2(&b.cp) } else { list(&b.cp[0]) });
                         k.i("status", b.status)
                             .u("splineTime", b.t)
                             .u("addTime", b.add_time)
@@ -761,6 +770,12 @@ fn anm(fx: &Effects, a: &Option<AnmObj>) -> String {
     a.as_ref().map_or("null".into(), |a| format!("[\"anm\", \"{}\", {}]", fx.assets.name(a.obj), a.play.time))
 }
 
+/// A table of `n` generators, those past `g` never set.
+fn gps(g: impl IntoIterator<Item = Option<u32>>, n: usize) -> String {
+    let all: Vec<String> = g.into_iter().chain(std::iter::repeat(None)).take(n).map(gp).collect();
+    format!("[{}]", all.join(", "))
+}
+
 /// A drawn element: `[class, {members}]`.
 fn draw_elm(fx: &Effects, d: &DrawElm) -> String {
     format!("[\"{}\", {}]", d.class(), draw_members(fx, d))
@@ -771,9 +786,12 @@ fn draw_members(fx: &Effects, d: &DrawElm) -> String {
     let mut j = J::new();
     base(&mut j, &d.base);
     match &d.kind {
-        DrawKind::Fire { anm: a, kasa, kasa_rot, sync_sw, count } => {
+        DrawKind::Fire { anm: a, kasa, kasa_rot, sync_sw, count, gp } => {
             j.raw("m_anmFire", &anm(fx, a)).raw("m_cmpKasa", &clump(fx, *kasa, None)).u("m_kasaRot", *kasa_rot);
             j.i("m_syncSW", *sync_sw).i("m_count@1a0", *count);
+            if fx.assets.volume.first() {
+                j.raw("m_gp", &gps(*gp, 3));
+            }
         }
         DrawKind::Rock { cmp } => {
             j.raw("m_cmpRock", &clump(fx, *cmp, None));
@@ -784,17 +802,36 @@ fn draw_members(fx: &Effects, d: &DrawElm) -> String {
         DrawKind::Ice { cmp } => {
             j.raw("m_cmpIce", &clump(fx, *cmp, None));
         }
-        DrawKind::Thunder { bow, connection, anm_index, b_shock } => {
-            let c: Vec<String> =
-                connection.iter().map(|c| format!("{{\"pos\": {}, \"posP\": {}}}", list(&c[0]), list(&c[1]))).collect();
+        DrawKind::Thunder { bow, sprite, connection, index, anm_index, b_shock } => {
+            let first = fx.assets.volume.first();
+            let c = connection.iter().zip(index).map(|(c, i)| {
+                let mut k = J::new();
+                k.v("pos", &c[0]);
+                if first {
+                    k.i("index", *i);
+                } else {
+                    k.v("posP", &c[1]);
+                }
+                k.s()
+            });
+            let c: Vec<String> = c.collect();
+            if first {
+                j.raw("m_thunder", &eff_state(fx, sprite.as_deref()));
+            }
             j.raw("m_bow", &clump(fx, *bow, None)).raw("m_connection", &format!("[{}]", c.join(", ")));
             j.i("m_anmIndex", *anm_index).i("m_bShock", *b_shock);
         }
-        DrawKind::FireBall { anm: a } => {
+        DrawKind::FireBall { anm: a, gp } => {
             j.raw("m_anmBall", &anm(fx, a));
+            if fx.assets.volume.first() {
+                j.raw("m_gp", &gps(*gp, 2));
+            }
         }
-        DrawKind::PlasmaBall { anm: a, org_scale } => {
+        DrawKind::PlasmaBall { anm: a, org_scale, gp: g } => {
             j.raw("m_anmBall", &anm(fx, a)).u("m_orgScale", *org_scale);
+            if fx.assets.volume.first() {
+                j.raw("m_gp", &gp(*g));
+            }
         }
         DrawKind::DarkBat { anm: a } => {
             j.raw("m_anmBat", &anm(fx, a));
@@ -824,9 +861,11 @@ fn draw_members(fx: &Effects, d: &DrawElm) -> String {
             j.raw("m_gpTail2", &gp(*gp_tail2));
         }
         DrawKind::DarkBall { gp_star, gp_conv, eff } => {
-            j.raw("m_gpStar", &gp(*gp_star))
-                .raw("m_gpConv", &gp(*gp_conv))
-                .raw("m_effDark", &eff_state(fx, eff.as_deref()));
+            // One on America's discs, a table of seven on Vol. 1 of Japan.
+            let first = fx.assets.volume.first();
+            let stars = gp_star.iter().copied().map(Some);
+            let stars = if first { gps(stars, 7) } else { gp(gp_star.first().copied()) };
+            j.raw("m_gpStar", &stars).raw("m_gpConv", &gp(*gp_conv)).raw("m_effDark", &eff_state(fx, eff.as_deref()));
         }
         DrawKind::LightBall { gp_ball, cmp_ball } => {
             j.raw("m_gpBall", &gp(*gp_ball)).raw("m_cmpBall", &clump(fx, *cmp_ball, None));
@@ -845,7 +884,12 @@ fn effect2(fx: &Effects, i: usize, e: &Effect2) -> String {
         e.age,
         e.cnt,
         who(e.target),
-        e.bolt.as_ref().map_or("null".into(), |b| bolt(fx, b))
+        match &e.bolt {
+            None => "null".into(),
+            Some(Lightning::Element(b)) => bolt(fx, b),
+            // The bosses' own check compares its strokes.
+            Some(Lightning::Boss(_)) => "[\"ccBossEffThunderbolt\"]".into(),
+        }
     )
 }
 
@@ -895,8 +939,7 @@ fn skill(fx: &Effects, s: &Spell) -> String {
     let flags = (s.stype as u32 & 15) | ((s.status as u32) & 3) << 4 | u32::from(s.hold) << 8;
     let eff: Vec<String> = s.eff_ptr.iter().map(|e| e.map_or(-1, |k| k as i64).to_string()).collect();
     // +0x70, from Mutation on.
-    let req =
-        if fx.assets.volume == Volume::Inf { String::new() } else { format!(", \"tPosReq\": {}", list(&s.t_pos_req)) };
+    let req = if !fx.assets.volume.later() { String::new() } else { format!(", \"tPosReq\": {}", list(&s.t_pos_req)) };
     format!(
         concat!(
             "{{\"key\": {}, \"live\": {}, \"id\": {}, \"flags\": {}, \"level\": {}, \"count\": {}, \"trigger\": {}, ",
@@ -993,7 +1036,11 @@ fn skill_main(fx: &mut Effects, host: &mut Probe, key: u32) -> i8 {
     let count = s.count;
     *fx.spells.get_mut(key).unwrap() = s;
     if fx.spells.get(key).unwrap().skill_type & 2 != 0 {
-        fx.spell_system(host, key);
+        if !fx.spell_system(host, key) {
+            let s = fx.spells.get_mut(key).unwrap();
+            s.status = 1;
+            release(s, host);
+        }
     } else if fx.spells.get(key).unwrap().id != 0 {
         fx.spells.get_mut(key).unwrap().status = 1;
     }
@@ -1347,8 +1394,9 @@ fn main() {
             }
             Req::Start(start) => {
                 let ret = start.run(&mut fx, &mut host);
-                let events: Vec<String> = fx.take_events().iter().filter_map(event).collect();
-                let gens: Vec<String> = std::mem::take(&mut fx.particles.started).iter().map(generator).collect();
+                let first = fx.assets.volume.first();
+                let events: Vec<String> = fx.take_events().iter().filter_map(|e| event(e, first)).collect();
+                let gens = started(&mut fx, &mut host);
                 println!(
                     "{{\"ret\": {}, \"events\": [{}], \"gens\": [{}], \"rand\": {}, \"genrand\": {}}}",
                     ret.map_or(-1, |r| r as i64),
@@ -1360,6 +1408,13 @@ fn main() {
             }
         }
     }
+}
+
+/// The generators started since the last answer.
+fn started(fx: &mut Effects, host: &mut Probe) -> Vec<String> {
+    let new = std::mem::take(&mut fx.particles.started);
+    host.started.extend(new.iter().map(|g| g.sn));
+    new.iter().map(generator).collect()
 }
 
 /// One frame: the effects' pass, then `ccSkill::Main` on every live spell,
@@ -1384,8 +1439,14 @@ fn frame(fx: &mut Effects, host: &mut Probe) {
         fx.ctrl.effects.iter().enumerate().filter(|(_, e)| e.status != 0).map(|(i, e)| slot(fx, i, e)).collect();
     let draws: Vec<String> = fx.draws().iter().map(|d| draw(fx, d)).collect();
     let fogs: Vec<String> = fx.draws().iter().filter_map(|d| fog(fx, d)).collect();
-    let events: Vec<String> = events.iter().filter_map(event).collect();
-    let gens: Vec<String> = std::mem::take(&mut fx.particles.started).iter().map(generator).collect();
+    let events: Vec<String> = events.iter().filter_map(|e| event(e, fx.assets.volume.first())).collect();
+    let gens = started(fx, host);
+    let held: Vec<String> = host
+        .started
+        .iter()
+        .filter_map(|&g| fx.particles.get(g))
+        .map(|g| format!("[{}, {}]", u8::from(g.kill_flag != 0), u8::from(g.pause)))
+        .collect();
     let mut skills: Vec<&Spell> = fx.spells.runs.iter().collect();
     skills.sort_by_key(|s| s.key);
     let skills: Vec<String> = skills.iter().map(|s| skill(fx, s)).collect();
@@ -1406,7 +1467,7 @@ fn frame(fx: &mut Effects, host: &mut Probe) {
     println!(
         concat!(
             "{{\"slots\": [{}], \"draws\": [{}], \"fog\": [{}], \"events\": [{}], \"gens\": [{}], ",
-            "\"skills\": [{}], \"chars\": {{{}}}, \"elements\": [{}], \"eff2\": [{}], \"rand\": {}, ",
+            "\"held\": [{}], \"skills\": [{}], \"chars\": {{{}}}, \"elements\": [{}], \"eff2\": [{}], \"rand\": {}, ",
             "\"genrand\": {}}}"
         ),
         slots.join(", "),
@@ -1414,6 +1475,7 @@ fn frame(fx: &mut Effects, host: &mut Probe) {
         fogs.join(", "),
         events.join(", "),
         gens.join(", "),
+        held.join(", "),
         skills.join(", "),
         chars.join(", "),
         elements.join(", "),

@@ -38,8 +38,8 @@ spells reach for:
 
 The spell_probe example runs the port on the same requests; each frame every
 live effect slot, ccEffect2 slot, element, the ccSkill's own fields, the draws
-in order, the events, the generators, and both generators' states are
-compared.
+in order, the events, the particle generators started and which of all so far
+are killed or paused, and both random generators' states are compared.
 
     python3 tools/test_effect_spell_rs.py            the unit tests
     python3 tools/test_effect_spell_rs.py bulk N [SYSTEMS]
@@ -53,6 +53,7 @@ compared.
 Skipped when the disc is not extracted or cargo is missing.
 """
 
+import itertools
 import os
 import random
 import shutil
@@ -79,10 +80,14 @@ PARTICLE_CCS_ADRS = inf_va(0x003E4680)
 # ccParticleAdrs(n) answers CLUT_TAG + 0x10 n.
 CLUT_TAG = 0x0E000000
 CCMENU = inf_va(0x00378C88)
-EFF_SBL = inf_va(0x00378AD8)
+EFF_SBL = volume.va_here(0x00378AD8)     # not on Japan's Vol. 1
 PARTICLE_CCS_ANM_TBL = inf_va(0x003739E0)
-FF_TBL, FF_TBL_SIZE = inf_va(0x00343850), 4736
 GAME = base.GAME
+# Japan's Vol. 1: its own classes, no ccSkill that counts its hits in the
+# damage calls, fewer textures (eight missing at 59, six at the end).
+FIRST = volume.DISC == "infection-jp"
+TEXTURES = 231 if FIRST else 245
+FF_TBL, FF_TBL_SIZE = inf_va(0x00343850), 32 * (142 if FIRST else 148)
 
 
 def fu(b):
@@ -95,11 +100,12 @@ _FIELDS = {}
 
 def dwarf():
     """Infection's DWARF: the later volumes have none, and their effect
-    elements keep Infection's layout (only ccSkill grew)."""
+    elements keep Infection's layout (only ccSkill grew). Japan's Vol. 1
+    has its own."""
     global _DWARF
     if _DWARF is None:
         import dwarf1
-        _DWARF = dwarf1.Dwarf(volume.INF_ELF)
+        _DWARF = dwarf1.Dwarf(ELF if FIRST else volume.INF_ELF)
     return _DWARF
 
 
@@ -273,48 +279,40 @@ class SpellMachine(base.EffectMachine):
         self.__dict__.setdefault("fog", {})  # clump or ccAnm -> its objects' fog bit
         self.fogs = []
         self.dup = {}                    # duplicated clump -> source
-        for n in range(245):
+        self.started, self.killed = [], set()   # every generator started, those ParticleKill was called on
+        for n in range(TEXTURES):
             m.store(PARTICLE_CCS_ADRS + 4 * n, 4, CLUT_TAG + 0x10 * n)
-        # ccMenu with its ccNoiz at +0xe8.
+        # ccMenu with its ccNoiz.
         menu = self.malloc(m, 0x200)
         noiz = self.malloc(m, 0x40)
-        m.store(menu + 0xE8, 4, noiz)
+        m.store(menu + (0xD0 if FIRST else 0xE8), 4, noiz)
         m.store(CCMENU, 4, menu)
         self.noiz = noiz
         # effSBL: the layer ccEffectCtrl made (its Init hooked out), priority 60.
-        self.layer_pri[m.load(EFF_SBL, 4)] = 60
+        if EFF_SBL:
+            self.layer_pri[m.load(EFF_SBL, 4)] = 60
         rec = self.record
         hooks = {
             "ccCheckTarget__FP6ccChar": lambda mm, ch, *a: int(self.listed.get(self.char_of.get(ch), False)),
             "ccCheckObjectSize__FP6ccChar": lambda mm, ch, *a: self.size.get(self.char_of.get(ch), 0),
-            # a0-a3 are the hook's arguments, t0-t2 (r8-r10) the rest.
-            "ccSkillDamage__FP6ccCharP6ccCharP12ccSkillParamRsi":
-                lambda mm, a, t, sk, ac: rec(["damage", self.who(a), self.who(t), self.skey(ac - 0x54),
-                                              mm.r[8] & 0xFFFFFFFF]),
-            "ccSkillDamage__FP6ccCharPfiP12ccSkillParami":
-                lambda mm, a, pos, tt, sk: rec(["damage_at", self.who(a), self.rvec(pos), tt,
-                                                mm.r[8] & 0xFFFFFFFF]),
-            "ccSkillDamage2__FP6ccCharP6ccCharPfiP12ccSkillParamRsi":
-                lambda mm, a, t, pos, tt: rec(["damage2", self.who(a), self.who(t), self.rvec(pos), tt,
-                                               self.skey((mm.r[9] & 0xFFFFFFFF) - 0x54), mm.r[10] & 0xFFFFFFFF]),
             "ccSkillHold__FP6ccCharP6ccChari": lambda mm, *a: 0,
             "ccSkillHold__FP6ccCharPfii": lambda mm, *a: 0,
-            "ccSeOn3DNote__FiPfc": lambda mm, se, pos, note, *a: rec(["se3dnote", se, self.rvec(pos), note]),
+            "ccSeOn3DNote__FiPfc":
+                lambda mm, se, pos, note, *a: rec(["se3dnote", volume.engine_se(se), self.rvec(pos), note]),
             "cameraShake__Fiiii": lambda mm, p, c, t, d, *a: rec(["shake", p, c, t, d]),
             "SetNoizBs__6ccNoizFi": lambda mm, nz, bs, *a: rec(["noise", bs]),
             "Duplicate__7ccClumpFUi": self.duplicate,
             "ChangeClut__7ccClumpFP11ccClutChunkP11ccClutChunk": self.change_clut,
             "Draw__5ccEffFPfUs": self.eff_draw_at,
             "ChangeClut__5ccEffFP11ccClutChunkP11ccClutChunk": self.eff_change_clut,
-            "ccSkillDamage2__FP6ccCharP6ccCharPfiRsi":
-                lambda mm, a, t, pos, tt: rec(["damage2", self.who(a), self.who(t), self.rvec(pos), tt,
-                                               self.skey((mm.r[8] & 0xFFFFFFFF) - 0x54), mm.r[9] & 0xFFFFFFFF]),
             "ccHitCheckLM2__FPfPfUi": self.hit_check_lm2,
             "GetSubstAdrsF__5ccAnmFPCcb": self.subst_adrs,
             "Duplicate__5ccObjFUi": lambda mm, *a: 0,
             "ChangeClut__7ccModelFP11ccClutChunkP11ccClutChunk": self.model_change_clut,
             # startParticleEffect's way onto the list.
             "ccParticleCtrlAddGenerator__FP19ccParticleGenerator": self.start_generator,
+            "ParticleKill__19ccParticleGeneratorFv": lambda mm, g, *a: self.killed.add(g) or 0,
+            "ccCheckParticleGenerator__FP19ccParticleGenerator": lambda mm, g, *a: int(g in self.started),
             "ccLandHitCheck2__FPffUi": self.land_hit_check2,
             "EntryFlash__8ccScFadeFiiffff":
                 lambda mm, fade, time, color, *a: rec(["flash", time, color, [mm.f[12 + i] for i in range(4)]]),
@@ -324,6 +322,32 @@ class SpellMachine(base.EffectMachine):
             "SetShadowSw__5ccAnmFi": lambda mm, *a: 0,
             "ccLandHitCheck__FPfUi": self.land_hit_check,
         }
+
+        def sid(param):
+            return ((param & 0xFFFFFFFF) - SKILL_TBL) // 0x38
+        # a0-a3 are the hook's arguments, t0-t2 (r8-r10) the rest.
+        hooks |= {
+            "ccSkillDamage__FP6ccCharP6ccCharP12ccSkillParam":
+                lambda mm, a, t, sk, *r: rec(["damage", self.who(a), self.who(t), None, sid(sk)]),
+            "ccSkillDamage__FP6ccCharPfiP12ccSkillParam":
+                lambda mm, a, pos, tt, sk: rec(["damage_at", self.who(a), self.rvec(pos), tt, sid(sk)]),
+            "ccSkillDamage2__FP6ccCharP6ccCharPfiP12ccSkillParam":
+                lambda mm, a, t, pos, tt: rec(["damage2", self.who(a), self.who(t), self.rvec(pos), tt, None,
+                                               sid(mm.r[8])]),
+        } if FIRST else {
+            "ccSkillDamage__FP6ccCharP6ccCharP12ccSkillParamRsi":
+                lambda mm, a, t, sk, ac: rec(["damage", self.who(a), self.who(t), self.skey(ac - 0x54),
+                                              mm.r[8] & 0xFFFFFFFF]),
+            "ccSkillDamage__FP6ccCharPfiP12ccSkillParami":
+                lambda mm, a, pos, tt, sk: rec(["damage_at", self.who(a), self.rvec(pos), tt,
+                                                mm.r[8] & 0xFFFFFFFF]),
+            "ccSkillDamage2__FP6ccCharP6ccCharPfiP12ccSkillParamRsi":
+                lambda mm, a, t, pos, tt: rec(["damage2", self.who(a), self.who(t), self.rvec(pos), tt,
+                                               self.skey((mm.r[9] & 0xFFFFFFFF) - 0x54), mm.r[10] & 0xFFFFFFFF]),
+            "ccSkillDamage2__FP6ccCharP6ccCharPfiRsi":
+                lambda mm, a, t, pos, tt: rec(["damage2", self.who(a), self.who(t), self.rvec(pos), tt,
+                                               self.skey((mm.r[8] & 0xFFFFFFFF) - 0x54), mm.r[9] & 0xFFFFFFFF]),
+        }
         for name, fn in hooks.items():
             m.hooks[sym(name)] = fn
         # Locals the game reads before it writes them (the stack's leftovers,
@@ -332,12 +356,13 @@ class SpellMachine(base.EffectMachine):
         # prologue (ra saved): the locals cleared, the move done, then on.
         # OUT's and QUA's recompiled frames keep them elsewhere.
         late = volume.NAME in ("outbreak", "quarantine")
-        for pc, early, later in ((0x004FCF00, 160, 112),   # ccTreeUpheavalElement::Draw's throw
-                                 (0x004EE724, 64, 80),     # ccIceUpheavalMngrElement::Delete's
-                                 (0x004F7040, 192, 256)):  # ccGoblinSummonsElement's rings
-            lo = later if late else early
-            m.hooks[inf_va(pc)] = self.zeroing(inf_va(pc), lo, lo + 16)
-        m.hooks[inf_va(0x004F80DC)] = self.goblin_status
+        for pc, lo in ((0x004A3DD4, 256),       # ccConvergenceElement::Main's rings
+                       (0x004A62B0, 48)) if FIRST else (              # ccIceUpheavalMngrElement::Delete's
+                       (inf_va(0x004FCF00), 112 if late else 160),    # ccTreeUpheavalElement::Draw's throw
+                       (inf_va(0x004EE724), 80 if late else 64),      # ccIceUpheavalMngrElement::Delete's
+                       (inf_va(0x004F7040), 256 if late else 192)):   # ccGoblinSummonsElement's rings
+            m.hooks[pc] = self.zeroing(pc, lo, lo + 16)
+        m.hooks[0x004AF9AC if FIRST else inf_va(0x004F80DC)] = self.goblin_status
 
     @staticmethod
     def goblin_status(mm, *a):
@@ -345,10 +370,11 @@ class SpellMachine(base.EffectMachine):
         element's status (lw v1, 544(v1)); after its first find it counts
         from that element and reads past the table's end, into whatever the
         heap holds there. Such a read answers busy, as the port takes it."""
+        at, size, back = (0x5B0, 640, 0x004AF9B0) if FIRST else (0x5C0, 688, inf_va(0x004F80E0))
         e = mm.r[3] & 0xFFFFFFFF
-        table = mm.load((mm.r[19] & 0xFFFFFFFF) + 0x5C0, 4)
-        mm.r[3] = mm.load(e + 544, 4, True) if e < table + 8 * 688 else 1
-        mm.r[31] = inf_va(0x004F80E0)
+        table = mm.load((mm.r[19] & 0xFFFFFFFF) + at, 4)
+        mm.r[3] = mm.load(e + 544, 4, True) if e < table + 8 * size else 1
+        mm.r[31] = back
         return mm.r[2] & 0xFFFFFFFF
 
     @staticmethod
@@ -357,9 +383,10 @@ class SpellMachine(base.EffectMachine):
             sp = mm.r[29] & 0xFFFFFFFF
             for o in range(lo, hi, 4):
                 mm.store(sp + o, 4, 0)
-            # The hooked `move rd, rs` (daddu rd, rs, $zero), done here.
+            # The hooked `move rd, rs` (daddu or paddub rd, rs, $zero), done
+            # here.
             w = mm.load(pc, 4)
-            assert w >> 26 == 0 and w & 0x1F07FF == 0x2D, "0x%08x: not a move" % pc
+            assert w & 0xFC1F07FF in (0x2D, 0x70000628), "0x%08x: not a move" % pc
             mm.r[(w >> 11) & 31] = mm.r[(w >> 21) & 31]
             mm.r[31] = pc + 4
             return mm.r[2] & 0xFFFFFFFF
@@ -435,7 +462,7 @@ class SpellMachine(base.EffectMachine):
         it is `old`. The test's ccEffs have no texture chunk, so the CLUT
         they start with is named from the file: their texture's."""
         cur = m.load(eff + 0x3C, 4)
-        if CLUT_TAG <= cur < CLUT_TAG + 0x10 * 245:
+        if CLUT_TAG <= cur < CLUT_TAG + 0x10 * TEXTURES:
             name = self.clut_n(cur)
         else:
             if not hasattr(self, "_tex_clut"):
@@ -457,7 +484,7 @@ class SpellMachine(base.EffectMachine):
         a chunk GetChunkAdrsF served."""
         if a == 0:
             return None
-        if CLUT_TAG <= a < CLUT_TAG + 0x10 * 245:
+        if CLUT_TAG <= a < CLUT_TAG + 0x10 * TEXTURES:
             n = (a - CLUT_TAG) // 0x10
             return self.prog.cstr(self.m.load(PARTICLE_CCS_ANM_TBL + 8 * n + 4, 4)).decode()
         return self.names.get(a, ["?", a])
@@ -532,6 +559,7 @@ class SpellMachine(base.EffectMachine):
             obj = m.load(g + 0x34 + 4 * i, 4)
             va = m.load(obj, 4) if obj else 0
             ff.append(va if va and not (FF_TBL <= va < FF_TBL + FF_TBL_SIZE) else None)
+        self.started.append(g)
         self.gens.append({"row": row, "ff": ff,
                           "sync": [ref(m.load(g + 0x14, 4)), ref(m.load(g + 0x18, 4)), ref(m.load(g + 0x1C, 4))],
                           "syncSW": ref(m.load(g + 0x20, 4)),
@@ -553,7 +581,10 @@ class SpellMachine(base.EffectMachine):
             eff = m.load(a + 0x8C, 4)
             c = m.load(eff + 0x3C, 4)
             d["obj"] = d["obj"] + [m.load(eff + 0x62, 2),
-                                   self.clut_n(c) if CLUT_TAG <= c < CLUT_TAG + 0x10 * 245 else None]
+                                   self.clut_n(c) if CLUT_TAG <= c < CLUT_TAG + 0x10 * TEXTURES else None]
+        if d["id"] == -6:
+            # The removed trap's second texture.
+            d["param"] = volume.engine_texture(d["param"])
         if d["id"] == 168:
             # The drill's two ccAnm.
             d["temp"] = [(["anm"] + self.anm.get(p, ["?", p])) if p else None for p in d["temp"][:2]] + d["temp"][2:]
@@ -666,6 +697,7 @@ class SpellMachine(base.EffectMachine):
                 self.call("__dt__7ccSkillFv", p, 1)
             p = nxt
         return {"slots": self.live(), "draws": self.draws, "fog": self.fogs, "events": self.events, "gens": self.gens,
+                "held": [[int(g in self.killed), self.m.load(g + 5, 1) & 1] for g in self.started],
                 "skills": [self.skill_state(k) for k in sorted(self.skills)],
                 "chars": {str(c): self.char_state(c) for c in sorted(self.chars)},
                 "elements": self.elements(), "eff2": self.effects2(),
@@ -673,6 +705,11 @@ class SpellMachine(base.EffectMachine):
 
     def effects2(self):
         m = self.m
+
+        def bolt(e):
+            # Japan's Vol. 1 draws the bosses' bolt, which is no element: its
+            # strokes are among the draws.
+            return None if e == 0 else ["ccBossEffThunderbolt"] if FIRST else self.element(e)
         out = []
         for i in range(100):
             a = EFFWORK2 + 0x14 * i
@@ -681,7 +718,7 @@ class SpellMachine(base.EffectMachine):
                             "status": m.load(a + 4, 2, True), "life": m.load(a + 6, 2, True),
                             "age": m.load(a + 8, 2, True), "cnt": m.load(a + 10, 2, True),
                             "target": self.who(m.load(a + 12, 4)),
-                            "eff": self.element(m.load(a + 16, 4)) if m.load(a + 16, 4) else None})
+                            "eff": bolt(m.load(a + 16, 4))})
         return out
 
     def element_name(self, e):
@@ -782,19 +819,19 @@ class SpellMachine(base.EffectMachine):
         from test_effect_rs import eff_index
         m = self.m
         c = m.load(a + 0x3C, 4)
-        clut = None if c == 0 else (self.clut_n(c) if CLUT_TAG <= c < CLUT_TAG + 0x10 * 245
+        clut = None if c == 0 else (self.clut_n(c) if CLUT_TAG <= c < CLUT_TAG + 0x10 * TEXTURES
                                     else self.names.get(c, ["?", c]))
         return [eff_index(self, a), self.rvec(a + 0x10), m.load(a + 0x20, 4), m.load(a + 0x24, 4),
                 m.load(a + 0x28, 4), m.load(a + 0x2C, 4), m.load(a + 0x34, 4), m.load(a + 0x62, 2), clut]
 
-    def struct_array(self, e, cls, field, n, stride):
+    def struct_array(self, e, cls, field, n):
         """The `n` structs a member of `e` points at, each by DWARF."""
         for name, off, t, _, _ in fields(cls):
             if name == field:
                 arr = self.m.load(e + off, 4)
                 if not arr:
                     return None
-                members = die_fields(t[1][2])
+                members, stride = die_fields(t[1][2]), dwarf().sizeof(t[1])
                 return [read_members(self.m, arr + stride * i, members, self.ptr) for i in range(n)]
         raise KeyError(field)
 
@@ -812,29 +849,26 @@ class SpellMachine(base.EffectMachine):
                            for i in range(n)] if arr else None
 
     def expand_ccWaterSummonsElement(self, e, d):
-        d["m_elements"] = self.struct_array(e, "ccWaterSummonsElement", "m_elements", self.m.load(e + 0x590, 4, True),
-                                            0x1B0)
+        d["m_elements"] = self.struct_array(e, "ccWaterSummonsElement", "m_elements", self.m.load(e + 0x590, 4, True))
         d["m_iceFall"] = self.owned(e, 0x5A8)
 
     def expand_ccDarkSummonsElement(self, e, d):
-        d["m_elements"] = self.struct_array(e, "ccDarkSummonsElement", "m_elements", 32, 0x200)
-        d["m_ballTbl"] = self.struct_array(e, "ccDarkSummonsElement", "m_ballTbl", 4, 0x1E0)
+        d["m_elements"] = self.struct_array(e, "ccDarkSummonsElement", "m_elements", 32)
+        d["m_ballTbl"] = self.struct_array(e, "ccDarkSummonsElement", "m_ballTbl", 16 if FIRST else 4)
         d["m_darkBall"] = self.owned(e, 0x5B4)
 
     def expand_ccSoilSummonsElement(self, e, d):
-        d["m_elements"] = self.struct_array(e, "ccSoilSummonsElement", "m_elements", self.m.load(e + 0x590, 4, True),
-                                            0x1B0)
+        d["m_elements"] = self.struct_array(e, "ccSoilSummonsElement", "m_elements", self.m.load(e + 0x590, 4, True))
 
     def expand_ccTreeSummonsElement(self, e, d):
-        d["m_needleTbl"] = self.struct_array(e, "ccTreeSummonsElement", "m_needleTbl", 32, 0x1E0)
+        d["m_needleTbl"] = self.struct_array(e, "ccTreeSummonsElement", "m_needleTbl", 32)
 
     def expand_ccGoblinSummonsElement(self, e, d):
-        d["m_elements"] = self.struct_array(e, "ccGoblinSummonsElement", "m_elements", 8, 0x2B0)
-        d["m_starTbl"] = self.struct_array(e, "ccGoblinSummonsElement", "m_starTbl", 8, 0x220)
+        d["m_elements"] = self.struct_array(e, "ccGoblinSummonsElement", "m_elements", 8)
+        d["m_starTbl"] = self.struct_array(e, "ccGoblinSummonsElement", "m_starTbl", 16 if FIRST else 8)
 
     def expand_ccEnergyGrowElement(self, e, d):
-        d["m_energyTbl"] = self.struct_array(e, "ccEnergyGrowElement", "m_energyTbl", self.m.load(e + 0x204, 4, True),
-                                             0x40)
+        d["m_energyTbl"] = self.struct_array(e, "ccEnergyGrowElement", "m_energyTbl", self.m.load(e + 0x204, 4, True))
 
     def expand_ccExplodeElement(self, e, d):
         d["subst"] = getattr(self, "anm_clut", {}).get(self.m.load(e + 0x190, 4), [])
@@ -931,10 +965,36 @@ def mask(frame):
     return frame
 
 
+def own(want, got):
+    """The port's answer without the members the disc's class lacks (Japan's
+    Vol. 1: a target's place kept from the skill, a skill's type)."""
+    if isinstance(want, dict) and isinstance(got, dict):
+        return {k: own(want[k], v) for k, v in got.items() if k in want}
+    if isinstance(want, list) and isinstance(got, list) and len(want) == len(got):
+        return [own(a, b) for a, b in zip(want, got)]
+    return got
+
+
+def leaves(want, got, at=""):
+    """Each place two values differ at, and what each has there."""
+    if isinstance(want, dict) and isinstance(got, dict):
+        for k in want:
+            yield from leaves(want[k], got.get(k), "%s.%s" % (at, k))
+    elif isinstance(want, list) and isinstance(got, list) and len(want) == len(got):
+        for i, (a, b) in enumerate(zip(want, got)):
+            yield from leaves(a, b, "%s[%d]" % (at, i))
+    elif isinstance(want, list) and isinstance(got, list) and len(want) + len(got) > 8:
+        yield at, "%d long" % len(want), "%d long" % len(got)
+    elif want != got:
+        yield at, want, got
+
+
 def compare(want, got, what):
     """The first difference of two frames, or None."""
     mask(want)
     mask(got)
+    if FIRST and len(want["elements"]) == len(got.get("elements") or []):
+        got["elements"] = own(want["elements"], got["elements"])
     for k in want:
         if want[k] != got.get(k):
             if k in ("slots", "elements", "eff2", "skills") and isinstance(want[k], list):
@@ -942,11 +1002,7 @@ def compare(want, got, what):
                     return "%s: %s: %d against %d" % (what, k, len(want[k]), len(got.get(k) or []))
                 for a, b in zip(want[k], got[k]):
                     if a != b:
-                        if isinstance(a, dict):
-                            diff = {kk: (a[kk], b.get(kk)) for kk in a if a[kk] != b.get(kk)}
-                        else:
-                            diff = (a, b)
-                        return "%s: %s differs: %s" % (what, k, diff)
+                        return "%s: %s differs: %s" % (what, k, list(itertools.islice(leaves(a, b), 12)))
             if k == "draws" and len(want[k]) == len(got.get(k) or []):
                 for i, (a, b) in enumerate(zip(want[k], got[k])):
                     if a != b:
@@ -1003,6 +1059,9 @@ SPELLS = {
     "upheaval": _levels([200, 216, 248, 280], [1, 2, 3, 4]),
     "summons": _levels([204, 220, 236, 252, 268, 284], [1, 2, 3, 4]) + [289, 290, 291, 292, 293, 294],
 }
+if FIRST:
+    # 289 and 290 are no attack spells there.
+    SPELLS["summons"] = [i for i in SPELLS["summons"] if i not in (289, 290)]
 
 
 def run_cases(sids, n, seed, frames=400, verbose=False):

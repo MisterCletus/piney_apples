@@ -194,6 +194,12 @@ fn targets(s: &Session) -> Option<Targets> {
     Some(Targets { chest, portal, statue, up: d.floors[0].up })
 }
 
+/// The frame as the fixtures hash it: its `Debug` text, without the fields a
+/// renderer was given since that are not the game's.
+fn drawn(frame: &piney_render::Frame) -> String {
+    format!("{frame:?}").replace(", finer: None", "")
+}
+
 /// A frame driver: the pad still, every event routed to the sound from
 /// the session's first frame, each frame's print (the title, the events,
 /// the frame drawn, the save, the generators and the sound) into the
@@ -229,7 +235,7 @@ impl Drive {
         let h = &mut self.hundred;
         h.update(Mode::title(s).as_bytes());
         h.update(format!("{events:?}").as_bytes());
-        h.update(format!("{frame:?}").as_bytes());
+        h.update(drawn(&frame).as_bytes());
         if let Some(mut save) = s.save_copy() {
             if self.blind {
                 without_port_mail(&mut save);
@@ -513,7 +519,9 @@ fn look(drive: &mut Drive, s: &mut Session, t: &Targets, back: &mut Back) {
 }
 
 /// The prints' fixture of `disc` with the mode off: made by main
-/// (3102667f) before the mode existed.
+/// (3102667f) before the mode existed, and again when the "ENEMY" tag
+/// moved (worklog 737), the one thing that differed. Japan's Vol. 1 has the
+/// play of the day it joined (worklog 749).
 pub(super) fn fixture(disc: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/no_cheese_off_{disc}.txt"))
 }
@@ -526,7 +534,7 @@ pub(super) fn fixture(disc: &str) -> PathBuf {
 #[test]
 fn mode_off_plays_as_main_did() {
     let bless = std::env::var_os("PINEY_BLESS").is_some();
-    for disc in piney_data::volume::Volume::ALL.map(piney_data::volume::Volume::dir) {
+    for disc in piney_data::volume::Volume::PLAYED.map(piney_data::volume::Volume::dir) {
         let iso = crate::check_image(disc);
         if !iso.exists() {
             eprintln!("{disc}.iso not present; skipped");
@@ -564,7 +572,7 @@ fn holds(back: &Back, thing: &Thing) -> bool {
 /// mode off finds them all again (the check can fail).
 #[test]
 fn mode_on_leaves_the_dungeon_as_it_was_left() {
-    for disc in piney_data::volume::Volume::ALL.map(piney_data::volume::Volume::dir) {
+    for disc in piney_data::volume::Volume::PLAYED.map(piney_data::volume::Volume::dir) {
         let iso = crate::check_image(disc);
         if !iso.exists() {
             eprintln!("{disc}.iso not present; skipped");
@@ -587,7 +595,7 @@ fn mode_on_leaves_the_dungeon_as_it_was_left() {
 /// the next entry makes it all anew (its memory begun again, empty).
 #[test]
 fn the_statue_opened_forgets_the_dungeon() {
-    for disc in piney_data::volume::Volume::ALL.map(piney_data::volume::Volume::dir) {
+    for disc in piney_data::volume::Volume::PLAYED.map(piney_data::volume::Volume::dir) {
         let iso = crate::check_image(disc);
         if !iso.exists() {
             eprintln!("{disc}.iso not present; skipped");
@@ -623,7 +631,7 @@ pub(super) fn saved(iso: &Path, dir: &Path, state: &piney_desktop::SaveState) {
     let volume = volume_of(iso);
     let mut card = piney_desktop::card::FilesCard::slot1(volume, dir);
     if card.check_port(0) != piney_desktop::card::PortState::Ready {
-        assert!(card.make_dir(0));
+        assert!(card.make_dir(0).is_ok());
     }
     let mut sys = SaveSys::new(volume);
     sys.info.copy_from_slice(&card.read_index(0, volume.number()).unwrap());
@@ -662,7 +670,7 @@ pub(super) fn loaded(iso: &Path, dir: &Path) -> piney_desktop::SaveState {
 /// none.
 #[test]
 fn the_memory_survives_a_save_and_a_load() {
-    for disc in piney_data::volume::Volume::ALL.map(piney_data::volume::Volume::dir) {
+    for disc in piney_data::volume::Volume::PLAYED.map(piney_data::volume::Volume::dir) {
         let iso = crate::check_image(disc);
         if !iso.exists() || !piney_data::store::has_tables(volume_of(&iso)) {
             eprintln!("{disc}.iso or its tables not present; skipped");

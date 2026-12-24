@@ -69,11 +69,10 @@ pub mod act {
     pub const MAGIC: i16 = 22;
 }
 
-/// `EntryAfterImage(0)` on the brother `who` as it stands.
-fn brother_image(b: &BossBase, who: usize, cx: &mut Cx) {
+/// `EntryAfterImage(&params)` on the brother `who` as it stands.
+fn brother_image(b: &BossBase, who: usize, params: super::AfterImageParams, cx: &mut Cx) {
     let clip = b.anm.clip.clone().unwrap_or_default();
     let pos = cx.scene.chars[who].pos;
-    let params = super::AfterImageParams::ENTRY;
     cx.out(Out::AfterImageAnm { who, clip, frame: b.anm.frame(), pos, dirc: b.dirc, params });
 }
 
@@ -657,7 +656,7 @@ fn stream_attack(b: &mut BossBase, x: &mut G<'_>, cx: &mut Cx, ty: i32, stream: 
             } else if let Some(t) = t.filter(|&t| cx.valid(Some(t))) {
                 cx.affect(t, 13, 0);
             }
-            b.unlock_player();
+            b.unlock_player(cx);
             entry_brothers(x, cx);
             if stream == 72 {
                 cx.cinema_off();
@@ -684,7 +683,7 @@ fn on_dash_center(b: &mut BossBase, x: &mut G<'_>, cx: &mut Cx) {
             // `m_brotherM`'s, then `m_brotherP`'s (0x004ac414, 0x004ac42c).
             if b.act_count & 3 == 3 {
                 for p in x.brothers.iter().rev() {
-                    brother_image(&p.b.base, p.me, cx);
+                    brother_image(&p.b.base, p.me, super::AfterImageParams::ENTRY, cx);
                 }
                 if b.act_count == 3 {
                     cx.se3d(57);
@@ -950,7 +949,7 @@ fn on_kerse(b: &mut BossBase, x: &mut G<'_>, cx: &mut Cx) {
                 entry_brothers(x, cx);
                 cx.out(Out::SwitchLayer);
                 cx.cams().change(CamId::Battle);
-                b.unlock_player();
+                b.unlock_player(cx);
                 b.draw_sw = 0;
                 cx.cinema_off();
                 change_action(b, x, cx, act::NEUTRAL, 3, true);
@@ -1057,7 +1056,7 @@ fn on_skill(b: &mut BossBase, x: &mut G<'_>, cx: &mut Cx) {
             b.act_count += 1;
             if c == 15 {
                 cx.cinema_off();
-                b.unlock_player();
+                b.unlock_player(cx);
                 entry_brothers(x, cx);
                 cx.out(Out::SwitchLayer);
                 cx.cams().change(CamId::Battle);
@@ -1129,7 +1128,7 @@ fn on_magic(b: &mut BossBase, x: &mut G<'_>, cx: &mut Cx) {
                 cx.cams().change(CamId::Battle);
                 let id = std::mem::replace(&mut x.own.stage_eff_id, -1);
                 b.end_stage_effect(cx, id, 0x6400_0000, 15);
-                b.unlock_player();
+                b.unlock_player(cx);
                 entry_brothers(x, cx);
                 x.change_next_pattern(b, cx);
             }

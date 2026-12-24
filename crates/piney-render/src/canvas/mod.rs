@@ -13,7 +13,7 @@ use std::sync::Arc;
 use piney_data::archive::Archive;
 
 pub use resolve::{Call, Draw, Shape, Step, Written};
-pub use textures::{TexKey, Textures, sampler_index};
+pub use textures::{TexKey, Textures, UploadStats, sampler_index};
 
 use crate::{Assets, Frame, Gpu, GpuHeap, Looks, Memory, Picture};
 use pixel::{DEPTH_FORMAT, TARGET_FORMAT};

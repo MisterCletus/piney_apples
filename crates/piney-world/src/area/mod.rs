@@ -75,10 +75,10 @@ const INF_SERVER_OF_TOWN: [i32; 8] = [0, 1, 2, 3, 4, 0, 1, 2];
 /// 0x001667b0, QUA 0x00166640): Quarantine's town 5 is server 5, and a
 /// town of -1 makes the server -1.
 pub fn server_of_town(volume: Volume, town: i32) -> Option<i32> {
-    match volume {
-        Volume::Inf => usize::try_from(town).ok().map(|t| INF_SERVER_OF_TOWN[t.min(7)]),
-        _ => Some(town),
+    if volume.later() {
+        return Some(town);
     }
+    usize::try_from(town).ok().map(|t| INF_SERVER_OF_TOWN[t.min(7)])
 }
 
 /// The areas.
@@ -349,6 +349,273 @@ impl Restock {
     }
 }
 
+/// What `WORLD_MAN` holds of the area three words make
+/// (`WORLD_MAN::SimGenerateCode` main 0x0019e5c0, `docs/engine/area-words.md`)
+/// and `GO` reads: the field's and dungeons' seeds and attributes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WorldMan {
+    /// +0x44 `fieldSeed`, +0x48 `dungeonSeed[3]`.
+    pub field_seed: u32,
+    pub dungeon_seed: [u32; 3],
+    /// +0x10 `fieldtype` (0-10), +0x0c `bgnum` (the weather).
+    pub field_type: u32,
+    pub weather: u32,
+    /// The merged word parameters' `ground` and `object` (0-2).
+    pub ground: u32,
+    pub object: u32,
+    /// The story area the words make (0 none): `GO` sets
+    /// `eventAreaNumber` from `game.field` itself.
+    pub event: i32,
+    /// `IsProtectArea()`: the story area's `protect[1]`.
+    pub protect: bool,
+    /// +0x138 `dungeonLevelNum`, +0x13c `dungeonRoomNum`.
+    pub level_max: u32,
+    pub room_max: u32,
+    /// The story area's `EVENTAREA_INFO.flag` (+0x24): `GO(1)`'s
+    /// `SetHackFlag` (`hackFlag`, +0xf0); 2 for a random area, 3 in the
+    /// crisis.
+    pub hack: u32,
+    /// The story area's `EVENTAREA_INFO.model` (+0x20): 1 for a story map
+    /// of its own (an `EVENTAREA`), which also takes the event sound bank.
+    pub field_model: i32,
+    /// `dungeonType[]` (+0x34) as `SetDungeonTypeFromField` sets it.
+    pub dungeon_type: [u8; 3],
+    /// +0x14c .. +0x154 `A`, `B`, `C`: the three word IDs (the first, 131,
+    /// makes a random dungeon four floors deep; Area Information shows
+    /// them).
+    pub words: [i32; 3],
+    /// The merged `WORDPARAM` (`WORLD_MAN` +0x158): `areaLevel` (+0x20),
+    /// `enemyOfs` (+0x24), `circleOfs`, `itemOfs`.
+    pub area_level: i32,
+    pub enemy_ofs: i32,
+    pub circle_ofs: i32,
+    pub item_ofs: i32,
+    /// The story area's `EVENTAREA_INFO.enemy` (+0x18), 255 when it sets
+    /// none (`ccRegisterDifficultyEnemy` then ranks by the level); 255
+    /// outside a story area.
+    pub ev_enemy: i32,
+    /// +0x70 `eventStartPos`: where the last story map's `SetStartPos`
+    /// stood the party (w its facing). Nothing else writes it, so it
+    /// outlives the map: a map that sets none (Quarantine's field 126)
+    /// stands the party where the last one did.
+    pub event_start: [u32; 4],
+    /// +0x100 `lastRoom`: the lake's room whose stairs led down to the
+    /// second dungeon (`Enter`, main 0x0019e238), where `GO(2)` brings the
+    /// party back up.
+    pub last_room: i32,
+    /// +0x58 `entryFlag[1..4]`, one a dungeon: `EntryGimmick` (main
+    /// 0x001a1fe0) placed its boxes, portals and idols. A lake's stairs and
+    /// `GoField` clear the one left (0x0019e104, 0x0019e240, 0x0019e45c);
+    /// `GO(0)` and `GO(1)` clear all three (0x001a03b8, 0x001a0548).
+    pub entry_flag: [bool; 3],
+    /// +0x168 `warpFlag`: the last door gone through was a warp
+    /// (`DUNGEON::GotoNextRoom`), so the party comes in by act 13. Only the
+    /// next ordinary door clears it, `Init`, and from Mutation on the Sprite
+    /// Ocarina: stairs leave it, so an arrival after them is quick too.
+    pub warp_flag: bool,
+    /// +0x128 `townMapMode`, `fieldMapMode`, `dungeonMapMode` on Japan's
+    /// Vol. 1, whose save does not hold them: `Init` alone clears them.
+    /// The others' `ccThGameCtrl` reads the save's each scene.
+    #[serde(default)]
+    pub map_modes: crate::map::MapModes,
+}
+
+/// The save flag the volume's `SetDungeonTypeFromField` reads: the crisis
+/// byte in Infection, `eventFlag[314]` bit 62 from Mutation on
+/// (`piney_data::dungeon::SaveFlag`).
+pub fn dungeon_flag(tables: &piney_data::area::AreaTables, save: &SaveData) -> bool {
+    tables.dungeon_rule().save_flag_of(save)
+}
+
+/// Whether the crisis (`saveData.crisis`) corrupts every field and dungeon
+/// of `volume` (`GO` then sets `hackFlag` 3 whatever the area). The Japanese
+/// Vol. 1 reads the byte for its towns alone.
+pub fn crisis_hacks(volume: Volume, crisis: bool) -> bool {
+    crisis && !volume.first()
+}
+
+impl WorldMan {
+    /// `WORLD_MAN` as `SimGenerateCode` leaves it for `code`
+    /// (`piney_data::area`), and what `GO` reads of the story area it makes.
+    /// `crisis` is `saveData.crisis`; `dungeon_flag` the save flag the
+    /// volume's `SetDungeonTypeFromField` reads ([`dungeon_flag`]).
+    pub fn from_code(
+        code: &piney_data::area::AreaCode,
+        tables: &piney_data::area::AreaTables,
+        crisis: bool,
+        dungeon_flag: bool,
+    ) -> WorldMan {
+        let info = tables.event_area_info(code.event, code.flag71).filter(|_| code.event != 0);
+        let dt = code.dungeon_type(tables, dungeon_flag);
+        let crisis = crisis_hacks(tables.volume, crisis);
+        let random_hack = if crisis { 3 } else { 2 };
+        WorldMan {
+            field_seed: code.field_seed,
+            dungeon_seed: code.dungeon_seed,
+            field_type: code.attrs.field_type as u32,
+            weather: code.attrs.weather as u32,
+            ground: code.attrs.ground as u32,
+            object: code.attrs.object as u32,
+            event: code.event,
+            protect: tables.is_protect_area(code.event, code.flag71),
+            level_max: code.level_max as u32,
+            room_max: code.room_max as u32,
+            hack: match info {
+                Some(i) if !crisis => i.flag as u32,
+                _ => random_hack,
+            },
+            field_model: info.map_or(0, |i| i.model),
+            dungeon_type: [dt[0], dt[1], 0],
+            words: [code.a, code.b, code.c],
+            area_level: code.attrs.area_level,
+            enemy_ofs: code.attrs.enemy_ofs,
+            circle_ofs: code.attrs.circle_ofs,
+            item_ofs: code.attrs.item_ofs,
+            ev_enemy: info.map_or(255, |i| i.enemy),
+            // SimGenerateCode leaves these; the caller carries them over.
+            event_start: [0; 4],
+            last_room: 0,
+            entry_flag: [false; 3],
+            warp_flag: false,
+            map_modes: Default::default(),
+        }
+    }
+
+    /// `self` with what `before` held that the words do not write
+    /// (`eventStartPos`, `lastRoom`, `entryFlag`, `warpFlag`, the map
+    /// modes): a new area's words rewrite the code, not the rest of
+    /// `WORLD_MAN`.
+    pub fn keeping_own(self, before: &WorldMan) -> WorldMan {
+        WorldMan {
+            event_start: before.event_start,
+            last_room: before.last_room,
+            entry_flag: before.entry_flag,
+            warp_flag: before.warp_flag,
+            map_modes: before.map_modes,
+            ..self
+        }
+    }
+
+    /// `WORLD_MAN::Init` (INF main 0x0019ccb0, MUT 0x001b1720), log in's,
+    /// on `self`: `warpFlag` and the map modes 0, `hackFlag` (+0xf0) 2 whatever the crisis, then the
+    /// random area `code` ([`piney_data::area::world_man_init`]) by
+    /// `SimGenerateCode` and `SetDungeonTypeFromField`; then
+    /// `eventAreaNumber` = `game.field` (0x0019ce68), -1 as log in's
+    /// `ChangeRequest` (`InitScene`) left it, for which `SetABC` makes
+    /// nothing. `eventStartPos` (+0x70) it does not touch.
+    pub fn init(
+        self,
+        code: &piney_data::area::AreaCode,
+        tables: &piney_data::area::AreaTables,
+        crisis: bool,
+        dungeon_flag: bool,
+    ) -> WorldMan {
+        let made = WorldMan::from_code(code, tables, crisis, dungeon_flag);
+        let map_modes = Default::default();
+        WorldMan { hack: 2, event: -1, warp_flag: false, map_modes, ..made.keeping_own(&self) }
+    }
+
+    /// Instruction 118 `area n` for `n` 1-13 (`ccEvAreaCodeAdd`):
+    /// `WORLD_MAN::Quit()` (which frees the map, not these fields) and
+    /// `eventAreaNumber = n`; what `GO` reads of the story area follows the
+    /// new number's row (`GetEventAreaInfo()`).
+    pub fn with_event_number(
+        &self,
+        tables: &piney_data::area::AreaTables,
+        n: i32,
+        flag71: bool,
+        crisis: bool,
+    ) -> WorldMan {
+        let info = tables.event_area_info(n, flag71).filter(|_| n != 0);
+        let crisis = crisis_hacks(tables.volume, crisis);
+        WorldMan {
+            event: n,
+            protect: tables.is_protect_area(n, flag71),
+            hack: match info {
+                Some(i) if !crisis => i.flag as u32,
+                _ => self.hack,
+            },
+            field_model: info.map_or(0, |i| i.model),
+            ev_enemy: info.map_or(255, |i| i.enemy),
+            ..*self
+        }
+    }
+
+    /// `WORLD_MAN::GetFieldType()`'s def, None past the table.
+    pub fn field(&self) -> Option<&'static crate::field::def::FieldDef> {
+        crate::field::def::FieldDef::of(self.field_type)
+    }
+
+    /// The area has no field (field type 4): its first dungeon, a lake's,
+    /// stands for the field.
+    pub fn no_field(&self) -> bool {
+        self.field().is_some_and(|d| !d.field)
+    }
+
+    /// `WORLD_MAN.timeSym` (+0x134, `SimGenerateCode`): the first word is
+    /// "Chronicling" (131), whose dungeon ends at the Zeit statue.
+    pub fn time_sym(&self) -> bool {
+        self.words[0] == piney_data::area::TIME_SYM_WORD
+    }
+
+    /// `WORLD_MAN::GetFieldAttrb()`: the area's element (0-5) by field type
+    /// and weather, as `docs/engine/area-words.md`'s `FIELD_ATTRIB` gives it
+    /// (the function run over every input).
+    pub fn field_attr(&self) -> i32 {
+        piney_data::area::field_attr(self.field_type as i32, self.weather as i32)
+    }
+
+    /// What `ccRegisterDifficultyEnemy()` (main 0x001b7020) reads in the
+    /// scene (`game.area`, `server`, `field`, `dungeon`, `floor`) of
+    /// `WORLD_MAN`: `dungeonType[game.dungeon]`, the merged words' level
+    /// and offset, the story area's `enemy` and `GetFieldAttrb()`
+    /// ([`piney_battle::enemy::entry::difficulty`]).
+    pub fn difficulty_in(&self, area: i32, server: i32, field: i32, dungeon: i32, floor: i32) -> DifficultyIn {
+        let dungeon_type = usize::try_from(dungeon).ok().and_then(|d| self.dungeon_type.get(d));
+        DifficultyIn {
+            area,
+            server,
+            field,
+            floor,
+            dungeon_type: dungeon_type.map_or(0, |&t| i32::from(t)),
+            area_level: self.area_level,
+            enemy_ofs: self.enemy_ofs,
+            ev_enemy: self.ev_enemy,
+            field_attr: self.field_attr(),
+        }
+    }
+
+    /// `WORLD_MAN::SetGenerateCode(a, b, c)` (main 0x0019eea0) on `server`
+    /// (`ccGame.server`) with `save`'s flags: the area the three word IDs
+    /// make, and the change of scene to it (its field, or its dungeon where
+    /// there is no field). `None` for a word ID not in its slot's table.
+    pub fn set_generate_code(
+        tables: &piney_data::area::AreaTables,
+        words: [i32; 3],
+        server: i32,
+        save: &SaveData,
+    ) -> Option<(WorldMan, piney_data::area::Go)> {
+        let [a, b, c] = words;
+        let code = piney_data::area::sim_generate_code(tables, a, b, c, server, piney_data::area::flag71(save))?;
+        let crisis = save.u8(offset::CRISIS) != 0;
+        Some((WorldMan::from_code(&code, tables, crisis, dungeon_flag(tables, save)), code.go()))
+    }
+
+    /// `WORLD::Generate`'s inputs (`piney_data::field::Params`).
+    pub fn field_params(&self) -> piney_data::field::Params {
+        piney_data::field::Params {
+            seed: self.field_seed,
+            field_type: self.field_type,
+            weather: self.weather,
+            ground: self.ground,
+            object: self.object,
+            event: self.event,
+            protect: self.protect,
+            skip_init: false,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -462,242 +729,5 @@ mod tests {
         s.go(Go::ChangeScene([2, -2, 31, 0, 0, 0]), &mut save);
         assert_eq!((s.area, s.area_prev, s.town, s.field, s.dungeon, s.floor, s.block), (2, 0, 0, 31, 0, 0, 0));
         assert!(s.changed());
-    }
-}
-
-/// What `WORLD_MAN` holds of the area three words make
-/// (`WORLD_MAN::SimGenerateCode` main 0x0019e5c0, `docs/engine/area-words.md`)
-/// and `GO` reads: the field's and dungeons' seeds and attributes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct WorldMan {
-    /// +0x44 `fieldSeed`, +0x48 `dungeonSeed[3]`.
-    pub field_seed: u32,
-    pub dungeon_seed: [u32; 3],
-    /// +0x10 `fieldtype` (0-10), +0x0c `bgnum` (the weather).
-    pub field_type: u32,
-    pub weather: u32,
-    /// The merged word parameters' `ground` and `object` (0-2).
-    pub ground: u32,
-    pub object: u32,
-    /// The story area the words make (0 none): `GO` sets
-    /// `eventAreaNumber` from `game.field` itself.
-    pub event: i32,
-    /// `IsProtectArea()`: the story area's `protect[1]`.
-    pub protect: bool,
-    /// +0x138 `dungeonLevelNum`, +0x13c `dungeonRoomNum`.
-    pub level_max: u32,
-    pub room_max: u32,
-    /// The story area's `EVENTAREA_INFO.flag` (+0x24): `GO(1)`'s
-    /// `SetHackFlag` (`hackFlag`, +0xf0); 2 for a random area, 3 in the
-    /// crisis.
-    pub hack: u32,
-    /// The story area's `EVENTAREA_INFO.model` (+0x20): 1 for a story map
-    /// of its own (an `EVENTAREA`), which also takes the event sound bank.
-    pub field_model: i32,
-    /// `dungeonType[]` (+0x34) as `SetDungeonTypeFromField` sets it.
-    pub dungeon_type: [u8; 3],
-    /// +0x14c .. +0x154 `A`, `B`, `C`: the three word IDs (the first, 131,
-    /// makes a random dungeon four floors deep; Area Information shows
-    /// them).
-    pub words: [i32; 3],
-    /// The merged `WORDPARAM` (`WORLD_MAN` +0x158): `areaLevel` (+0x20),
-    /// `enemyOfs` (+0x24), `circleOfs`, `itemOfs`.
-    pub area_level: i32,
-    pub enemy_ofs: i32,
-    pub circle_ofs: i32,
-    pub item_ofs: i32,
-    /// The story area's `EVENTAREA_INFO.enemy` (+0x18), 255 when it sets
-    /// none (`ccRegisterDifficultyEnemy` then ranks by the level); 255
-    /// outside a story area.
-    pub ev_enemy: i32,
-    /// +0x70 `eventStartPos`: where the last story map's `SetStartPos`
-    /// stood the party (w its facing). Nothing else writes it, so it
-    /// outlives the map: a map that sets none (Quarantine's field 126)
-    /// stands the party where the last one did.
-    pub event_start: [u32; 4],
-    /// +0x100 `lastRoom`: the lake's room whose stairs led down to the
-    /// second dungeon (`Enter`, main 0x0019e238), where `GO(2)` brings the
-    /// party back up.
-    pub last_room: i32,
-    /// +0x58 `entryFlag[1..4]`, one a dungeon: `EntryGimmick` (main
-    /// 0x001a1fe0) placed its boxes, portals and idols. A lake's stairs and
-    /// `GoField` clear the one left (0x0019e104, 0x0019e240, 0x0019e45c);
-    /// `GO(0)` and `GO(1)` clear all three (0x001a03b8, 0x001a0548).
-    pub entry_flag: [bool; 3],
-}
-
-/// The save flag the volume's `SetDungeonTypeFromField` reads: the crisis
-/// byte in Infection, `eventFlag[314]` bit 62 from Mutation on
-/// (`piney_data::dungeon::SaveFlag`).
-pub fn dungeon_flag(tables: &piney_data::area::AreaTables, save: &SaveData) -> bool {
-    tables.dungeon_rule().save_flag_of(save)
-}
-
-impl WorldMan {
-    /// `WORLD_MAN` as `SimGenerateCode` leaves it for `code`
-    /// (`piney_data::area`), and what `GO` reads of the story area it makes.
-    /// `crisis` is `saveData.crisis`; `dungeon_flag` the save flag the
-    /// volume's `SetDungeonTypeFromField` reads ([`dungeon_flag`]).
-    pub fn from_code(
-        code: &piney_data::area::AreaCode,
-        tables: &piney_data::area::AreaTables,
-        crisis: bool,
-        dungeon_flag: bool,
-    ) -> WorldMan {
-        let info = tables.event_area_info(code.event, code.flag71).filter(|_| code.event != 0);
-        let dt = code.dungeon_type(tables, dungeon_flag);
-        let random_hack = if crisis { 3 } else { 2 };
-        WorldMan {
-            field_seed: code.field_seed,
-            dungeon_seed: code.dungeon_seed,
-            field_type: code.attrs.field_type as u32,
-            weather: code.attrs.weather as u32,
-            ground: code.attrs.ground as u32,
-            object: code.attrs.object as u32,
-            event: code.event,
-            protect: tables.is_protect_area(code.event, code.flag71),
-            level_max: code.level_max as u32,
-            room_max: code.room_max as u32,
-            hack: match info {
-                Some(i) if !crisis => i.flag as u32,
-                _ => random_hack,
-            },
-            field_model: info.map_or(0, |i| i.model),
-            dungeon_type: [dt[0], dt[1], 0],
-            words: [code.a, code.b, code.c],
-            area_level: code.attrs.area_level,
-            enemy_ofs: code.attrs.enemy_ofs,
-            circle_ofs: code.attrs.circle_ofs,
-            item_ofs: code.attrs.item_ofs,
-            ev_enemy: info.map_or(255, |i| i.enemy),
-            // SimGenerateCode leaves these; the caller carries them over.
-            event_start: [0; 4],
-            last_room: 0,
-            entry_flag: [false; 3],
-        }
-    }
-
-    /// `self` with what `before` held that the words do not write
-    /// (`eventStartPos`, `lastRoom`, `entryFlag`): a new area's words
-    /// rewrite the code, not the rest of `WORLD_MAN`.
-    pub fn keeping_own(self, before: &WorldMan) -> WorldMan {
-        WorldMan { event_start: before.event_start, last_room: before.last_room, entry_flag: before.entry_flag, ..self }
-    }
-
-    /// `WORLD_MAN::Init` (INF main 0x0019ccb0, MUT 0x001b1720), log in's,
-    /// on `self`: `hackFlag` (+0xf0) 2 whatever the crisis, then the
-    /// random area `code` ([`piney_data::area::world_man_init`]) by
-    /// `SimGenerateCode` and `SetDungeonTypeFromField`; then
-    /// `eventAreaNumber` = `game.field` (0x0019ce68), -1 as log in's
-    /// `ChangeRequest` (`InitScene`) left it, for which `SetABC` makes
-    /// nothing. `eventStartPos` (+0x70) it does not touch.
-    pub fn init(
-        self,
-        code: &piney_data::area::AreaCode,
-        tables: &piney_data::area::AreaTables,
-        crisis: bool,
-        dungeon_flag: bool,
-    ) -> WorldMan {
-        let made = WorldMan::from_code(code, tables, crisis, dungeon_flag);
-        WorldMan { hack: 2, event: -1, ..made }.keeping_own(&self)
-    }
-
-    /// Instruction 118 `area n` for `n` 1-13 (`ccEvAreaCodeAdd`):
-    /// `WORLD_MAN::Quit()` (which frees the map, not these fields) and
-    /// `eventAreaNumber = n`; what `GO` reads of the story area follows the
-    /// new number's row (`GetEventAreaInfo()`).
-    pub fn with_event_number(
-        &self,
-        tables: &piney_data::area::AreaTables,
-        n: i32,
-        flag71: bool,
-        crisis: bool,
-    ) -> WorldMan {
-        let info = tables.event_area_info(n, flag71).filter(|_| n != 0);
-        WorldMan {
-            event: n,
-            protect: tables.is_protect_area(n, flag71),
-            hack: match info {
-                Some(i) if !crisis => i.flag as u32,
-                _ => self.hack,
-            },
-            field_model: info.map_or(0, |i| i.model),
-            ev_enemy: info.map_or(255, |i| i.enemy),
-            ..*self
-        }
-    }
-
-    /// `WORLD_MAN::GetFieldType()`'s def, None past the table.
-    pub fn field(&self) -> Option<&'static crate::field::def::FieldDef> {
-        crate::field::def::FieldDef::of(self.field_type)
-    }
-
-    /// The area has no field (field type 4): its first dungeon, a lake's,
-    /// stands for the field.
-    pub fn no_field(&self) -> bool {
-        self.field().is_some_and(|d| !d.field)
-    }
-
-    /// `WORLD_MAN.timeSym` (+0x134, `SimGenerateCode`): the first word is
-    /// "Chronicling" (131), whose dungeon ends at the Zeit statue.
-    pub fn time_sym(&self) -> bool {
-        self.words[0] == piney_data::area::TIME_SYM_WORD
-    }
-
-    /// `WORLD_MAN::GetFieldAttrb()`: the area's element (0-5) by field type
-    /// and weather, as `docs/engine/area-words.md`'s `FIELD_ATTRIB` gives it
-    /// (the function run over every input).
-    pub fn field_attr(&self) -> i32 {
-        piney_data::area::field_attr(self.field_type as i32, self.weather as i32)
-    }
-
-    /// What `ccRegisterDifficultyEnemy()` (main 0x001b7020) reads in the
-    /// scene (`game.area`, `server`, `field`, `dungeon`, `floor`) of
-    /// `WORLD_MAN`: `dungeonType[game.dungeon]`, the merged words' level
-    /// and offset, the story area's `enemy` and `GetFieldAttrb()`
-    /// ([`piney_battle::enemy::entry::difficulty`]).
-    pub fn difficulty_in(&self, area: i32, server: i32, field: i32, dungeon: i32, floor: i32) -> DifficultyIn {
-        let dungeon_type = usize::try_from(dungeon).ok().and_then(|d| self.dungeon_type.get(d));
-        DifficultyIn {
-            area,
-            server,
-            field,
-            floor,
-            dungeon_type: dungeon_type.map_or(0, |&t| i32::from(t)),
-            area_level: self.area_level,
-            enemy_ofs: self.enemy_ofs,
-            ev_enemy: self.ev_enemy,
-            field_attr: self.field_attr(),
-        }
-    }
-
-    /// `WORLD_MAN::SetGenerateCode(a, b, c)` (main 0x0019eea0) on `server`
-    /// (`ccGame.server`) with `save`'s flags: the area the three word IDs
-    /// make, and the change of scene to it (its field, or its dungeon where
-    /// there is no field). `None` for a word ID not in its slot's table.
-    pub fn set_generate_code(
-        tables: &piney_data::area::AreaTables,
-        words: [i32; 3],
-        server: i32,
-        save: &SaveData,
-    ) -> Option<(WorldMan, piney_data::area::Go)> {
-        let [a, b, c] = words;
-        let code = piney_data::area::sim_generate_code(tables, a, b, c, server, piney_data::area::flag71(save))?;
-        let crisis = save.u8(offset::CRISIS) != 0;
-        Some((WorldMan::from_code(&code, tables, crisis, dungeon_flag(tables, save)), code.go()))
-    }
-
-    /// `WORLD::Generate`'s inputs (`piney_data::field::Params`).
-    pub fn field_params(&self) -> piney_data::field::Params {
-        piney_data::field::Params {
-            seed: self.field_seed,
-            field_type: self.field_type,
-            weather: self.weather,
-            ground: self.ground,
-            object: self.object,
-            event: self.event,
-            protect: self.protect,
-            skip_init: false,
-        }
     }
 }

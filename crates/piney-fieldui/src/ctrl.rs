@@ -2,8 +2,9 @@
 //! the state, opening and closing menus, and the list cursor.
 
 use piney_battle::rand::Rand;
+use piney_data::volume::Volume;
 use piney_desktop::SaveState;
-use piney_desktop::draw::kanji::Fonts;
+use piney_desktop::draw::kanji::{Fonts, Kt};
 use piney_desktop::draw::noiz::Noiz;
 use piney_desktop::event::message::{MsgDraw, MsgWindow};
 use piney_input::Pad;
@@ -92,8 +93,8 @@ pub enum Draw {
     /// `ccMsg->Disp()`: the message window's cells and texts.
     Msg(Vec<MsgDraw>),
     /// `ccKanji::Disp(str, count, 1, 1)` on a menu kanji: text drawn at
-    /// once (`count` glyphs, -1 all; `kt` 2 the large font).
-    Text { obj: Obj, text: Vec<u8>, dx: f32, dy: f32, rgba: [u8; 4], count: i32, kt: i32 },
+    /// once (`count` glyphs, -1 all; `kt` the kanji's font).
+    Text { obj: Obj, text: Vec<u8>, dx: f32, dy: f32, rgba: [u8; 4], count: i32, kt: Kt },
     /// `menuFade->SendPacket()`: an element of the menu's screen fader
     /// over the whole frame, `c0` to `c1` at `cnt` of `tcnt`.
     Fade { c0: u32, c1: u32, cnt: i16, tcnt: i16 },
@@ -280,6 +281,8 @@ pub struct MenuGlobals {
 /// `ccMenuCtrl`.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct MenuCtrl {
+    /// The disc's.
+    pub volume: Volume,
     pub boot: Boot,
     /// +0x00 `panelBure[3]`: a party panel's shake, frames left.
     pub panel_bure: [u8; 3],
@@ -321,7 +324,8 @@ pub struct MenuCtrl {
     /// +0x2c `faceNum`.
     pub face_num: i16,
     /// +0x34 `alpha`, +0x38 `kanjiAlpha`, +0x3c `targetAlpha`, +0x40
-    /// `panelAlpha` (-48 after the constructor), +0x44 `bgAlpha`, +0x48
+    /// `panelAlpha` (-48 after the constructor, 0 on Japan's Vol. 1),
+    /// +0x44 `bgAlpha`, +0x48
     /// `mapAlpha`, +0x4c `cursolAlpha`, +0x50 `drainAlpha`.
     pub alpha: i32,
     pub kanji_alpha: i32,
@@ -447,6 +451,8 @@ pub struct MenuCtrl {
     /// The setting kanji's `kt` (+0xd4) as each last `Extract`ed: 3 the
     /// large fixed font (the Flag Race's stars), else 0.
     pub setting_kt: [i32; 8],
+    /// `menuKanji`'s, the same.
+    pub menu_kt: i32,
     /// The face texture each `menuFace` holds (`menuFaceCcsList` row, -1
     /// none).
     pub face_tex: [i32; 4],
@@ -487,7 +493,8 @@ impl MenuCtrl {
     /// from it first, `game` the game's generator
     /// ([`crate::FieldUi::menu_task_started`]).
     pub fn with_rand(texts: &Texts, mut rng: MenuRand, game: &mut Rand) -> MenuCtrl {
-        let spr = |o, n| Spr::new(o, n);
+        let volume = texts.volume;
+        let spr = |o, n| Spr::new(volume, o, n);
         let mut con_icon = spr(Obj::ConIcon, 84);
         let mut item_icon = spr(Obj::ItemIcon, 40);
         let mut bg = spr(Obj::MenuBg, 8);
@@ -509,6 +516,7 @@ impl MenuCtrl {
         }
         let noiz = Noiz::new(&mut || rng.rand(game));
         MenuCtrl {
+            volume,
             boot: Boot::WaitParty,
             panel_bure: [0; 3],
             panel_flash: [0; 3],
@@ -535,7 +543,7 @@ impl MenuCtrl {
             alpha: 0,
             kanji_alpha: 0,
             target_alpha: 0,
-            panel_alpha: -48,
+            panel_alpha: if volume.first() { 0 } else { -48 },
             bg_alpha: 0,
             map_alpha: 0,
             cursol_alpha: 0,
@@ -572,7 +580,7 @@ impl MenuCtrl {
             stream_num: 0,
             stream_menu: crate::menus::stream::StreamState::default(),
             book: None,
-            book_ofs: piney_data::tables::book::of(texts.volume).ofs.to_vec(),
+            book_ofs: piney_data::tables::book::of(volume).ofs.to_vec(),
             dummy_target: None,
             lists: texts.lists.clone(),
             talk: crate::talk::TalkState::default(),
@@ -602,13 +610,14 @@ impl MenuCtrl {
             name_pr_text: Vec::new(),
             setting_text: vec![Vec::new(); 8],
             setting_kt: [0; 8],
+            menu_kt: 0,
             face_tex: [-1; 4],
             cursor: Cursor::default(),
             cursor_pr: Cursor::default(),
-            msg: MsgWindow::of(texts.volume),
+            msg: MsgWindow::of(volume),
             cont: None,
             draws: Vec::new(),
-            chat: crate::chat_msg::ChatMsg::new(),
+            chat: crate::chat_msg::ChatMsg::new(volume),
             option: Default::default(),
             use_instead: None,
             #[cfg(feature = "trace")]
@@ -957,7 +966,7 @@ impl MenuCtrl {
         let l = self.list().clone();
         self.menu_next = l.items.get(l.select.max(0) as usize).copied().unwrap_or(-1);
         let op = if self.menu_next == 10 { 14 } else { -1 };
-        if x.save.check_operate(op) {
+        if x.save.check_operate(x.texts.volume, op) {
             if self.menu_next != -1 {
                 let m = self.menu;
                 let n = self.list_at(self.menu_next);
@@ -1021,9 +1030,10 @@ impl MenuCtrl {
     /// `Select(pn, lim, af)` (0x00526170): up / down through the rows
     /// (sound 17), left / right (and L1 / R1) through `pn` pages; `lim`
     /// bit 2 stops at the ends instead of wrapping, bit 1 the pages. With
-    /// `af` a move makes the help fade in again. Returns 1 for a row, 2 for
-    /// a page.
+    /// `af` a move makes the help fade in again (never on Japan's Vol. 1).
+    /// Returns 1 for a row, 2 for a page.
     pub fn select(&mut self, pn: i32, lim: i32, af: bool, x: &mut Ctx) -> i32 {
+        let af = af && !self.volume.first();
         let repeat = x.pad.repeat.bits();
         let mut r = 0;
         let m = self.list_at(self.menu);
@@ -1146,7 +1156,8 @@ impl MenuCtrl {
                 l.dy = (a0 - (i32::from(l.y) - 1)) as i16;
             }
         }
-        if old_sel != self.lists[m].select {
+        let af = !self.volume.first();
+        if af && old_sel != self.lists[m].select {
             self.msg.set_kanji_alpha(-32);
         }
         if pn < 2 {
@@ -1169,7 +1180,7 @@ impl MenuCtrl {
                 l.page = if lim & 1 != 0 { (pn - 1) as i16 } else { 0 };
             }
         }
-        if old_page != self.lists[m].page {
+        if af && old_page != self.lists[m].page {
             self.msg.set_kanji_alpha(-32);
         }
         r

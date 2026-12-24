@@ -18,6 +18,8 @@ use piney_fieldui::talk::{Speaker, TalkTarget};
 use piney_fieldui::{CharInfo, FieldUi, Request, World};
 use piney_input::{Buttons, Pad};
 
+use super::confirm;
+
 /// BlackRose's `charTbl` row.
 const BLACK_ROSE: i16 = 15;
 const HANDLE: u32 = 0x300;
@@ -112,13 +114,14 @@ impl Run {
     fn give(&mut self) -> piney_render::Frame {
         self.press(Buttons::NONE, 12);
         assert_eq!(self.ui.menu_type(), 21, "her menu");
+        let ok = confirm(self.ui.texts().volume);
         self.press(Buttons::DOWN, 6);
         self.press(Buttons::DOWN, 6);
-        self.press(Buttons::CROSS, 12);
+        self.press(ok, 12);
         assert_eq!(self.ui.menu_type(), 50, "Gift");
-        self.press(Buttons::CROSS, 8);
-        self.press(Buttons::CROSS, 25);
-        self.press(Buttons::CROSS, 20)
+        self.press(ok, 8);
+        self.press(ok, 25);
+        self.press(ok, 20)
     }
 }
 
@@ -126,7 +129,7 @@ impl Run {
 /// `errorData`.
 #[test]
 fn blackroses_thanks_for_a_gift_are_hers_on_every_volume() {
-    for volume in Volume::ALL {
+    for volume in Volume::PLAYED {
         let Some(mut r) = Run::new(volume) else { continue };
         r.give();
         let f = piney_data::tables::fieldui::of(volume);

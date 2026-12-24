@@ -75,8 +75,10 @@ pub(crate) struct HostState {
     pub(crate) iso: PathBuf,
     #[serde(with = "piney_data::keyed::archive_opt")]
     pub(crate) archive: Option<Arc<Archive>>,
-    /// This frame's pad (`ccSys.pad[0]`).
+    /// This frame's pad (`ccSys.pad[0]`), and its `ccSys.count` where the
+    /// mode is told it.
     pub(crate) pad: Pad,
+    sys_frames: u32,
     /// The window last opened is a camera tutorial prompt, whose voice
     /// stops when it closes.
     teach_open: bool,
@@ -428,7 +430,7 @@ impl Host for Bridge<'_> {
         let Target::Setup(state, _) = &mut self.target else { return true };
         let Some(n) = &mut self.st.name_entry else { return true };
         let pad = self.st.pad;
-        self.st.name_frame = Some(n.step(&pad, state));
+        self.st.name_frame = Some(n.step(&pad, state, self.st.sys_frames));
         for r in n.take_requests() {
             if let Request::Se(se) = r {
                 self.st.events.push(Event::Se(se.0));
@@ -893,6 +895,7 @@ impl Mode for DesktopMode {
     /// The cursor blink and the staff roll's `srand` read it.
     fn set_sys_frames(&mut self, n: u32) {
         self.sys_frames = Some(n);
+        self.st.sys_frames = n;
     }
 
     /// `ccSetupDesktop` returned to the mother task, its
@@ -1038,11 +1041,7 @@ mod tests {
     use piney_input::{Buttons, Raw};
 
     use super::*;
-
-    /// FNV-1a, as `tools/test_desktop_announce_rs.py` hashes the lines.
-    fn fnv(b: &[u8]) -> u32 {
-        b.iter().fold(0x811c_9dc5u32, |h, &c| (h ^ u32::from(c)).wrapping_mul(0x0100_0193))
-    }
+    use crate::testing::{check_disc, fnv};
 
     static MAIL_LOG: piney_rules::Manifest = piney_rules::Manifest {
         id: "mail_log",
@@ -1138,26 +1137,19 @@ mod tests {
     /// and every save byte it changed.
     #[test]
     fn announcements_match_the_game() {
-        let discs = [
-            (piney_data::volume::Volume::Inf, "infection", "", 159),
-            (piney_data::volume::Volume::Mut, "mutation", "_mut", 160),
-            (piney_data::volume::Volume::Out, "outbreak", "_out", 160),
-            (piney_data::volume::Volume::Qua, "quarantine", "_qua", 160),
-        ];
-        for (volume, disc, suffix, cases) in discs {
-            announcements_of(volume, disc, suffix, cases);
+        use piney_data::volume::Volume::{Inf, InfJp, Mut, Out, Qua};
+        for (volume, suffix, cases) in
+            [(InfJp, "_jp", 135), (Inf, "", 159), (Mut, "_mut", 160), (Out, "_out", 160), (Qua, "_qua", 160)]
+        {
+            announcements_of(volume, suffix, cases);
         }
     }
 
-    fn announcements_of(volume: piney_data::volume::Volume, disc: &str, suffix: &str, cases: usize) {
+    fn announcements_of(volume: piney_data::volume::Volume, suffix: &str, cases: usize) {
         use piney_event::ir::{Block, Event as Script, GameText, Op};
         use piney_event::state::ScriptSave as _;
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let iso = crate::check_image(disc);
-        if !iso.exists() {
-            eprintln!("{disc}.iso not present; skipped");
-            return;
-        }
+        let Some(iso) = check_disc(volume) else { return };
         let text = std::fs::read_to_string(root.join(format!("tests/announce_fixture{suffix}.txt"))).unwrap();
         // An event of the volume's own main story, which the pass walks
         // (Infection's 1, Mutation's 101, ...).

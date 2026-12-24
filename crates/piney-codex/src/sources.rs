@@ -1,16 +1,19 @@
 //! Where an item comes from and what takes it, from the tables that name
 //! items: the shops' stock, the areas' item lists, the time attack
-//! idols, what a new game carries, the trade lists, the wanted gifts and
-//! the Grunties' food. Built once a volume into an index by item.
+//! idols, what a new game carries, the trade lists, the Flag Race's
+//! prizes, the wanted gifts and the Grunties' food. Built once a volume
+//! into an index by item.
 
 use std::collections::HashMap;
 
+use piney_battle::rules::exp::{self, AreaInfo};
 use piney_data::tables::types as gt;
 use piney_data::tables::{battle::Battle, fieldui::FieldUi, newgame::NewGame};
 use piney_data::volume::Volume;
 use piney_data::world::{Server, Town};
 
 use crate::items::{Category, ItemId, Kind};
+use crate::keywords::FieldKind;
 use crate::text::Text;
 
 /// The three shops of a Root Town (`VenderMenu`'s merchant types).
@@ -35,7 +38,8 @@ impl Shop {
 /// by server and the field's element or by server alone: a treasure box's
 /// (`ItemBoxMenu`; the trapped list for a trapped box or one in eight), a
 /// set-off trap box's (`TrapBoxMenu`), an item object's (`ItemObjMenu`), a
-/// Gott statue's first item and its other two (`ItemIdolMenu`).
+/// Gott statue's first item and its other two (`ItemIdolMenu`). Japan's
+/// Vol. 1 has two: whatever is opened ([`AreaList::Opened`]) and a statue's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum AreaList {
     Box,
@@ -44,11 +48,46 @@ pub enum AreaList {
     Area,
     Idol,
     IdolSub,
+    Opened,
 }
 
 impl AreaList {
-    pub const ALL: [AreaList; 6] =
-        [AreaList::Box, AreaList::DangerBox, AreaList::SukaBox, AreaList::Area, AreaList::Idol, AreaList::IdolSub];
+    /// The lists a volume's areas have.
+    pub fn of(volume: Volume) -> &'static [AreaList] {
+        use AreaList::*;
+        if volume.first() { &[Opened, Idol] } else { &[Box, DangerBox, SukaBox, Area, Idol, IdolSub] }
+    }
+
+    /// Its rows in the disc's data.
+    pub(crate) fn rows(self, f: &FieldUi) -> &'static [&'static [i32]] {
+        match self {
+            AreaList::Box => f.item_box_list,
+            AreaList::DangerBox => f.danger_item_box_list,
+            AreaList::SukaBox => f.suka_item_box_list,
+            AreaList::Area | AreaList::Opened => f.area_item_list,
+            AreaList::Idol => f.idol_item_list,
+            AreaList::IdolSub => f.idol_sub_item_list,
+        }
+    }
+
+    /// What it can give in an area: the entries a draw can fall on.
+    pub(crate) fn draws(self, volume: Volume, f: &FieldUi, at: &AreaInfo, story: bool) -> Vec<ItemId> {
+        let mut got: Vec<ItemId> = (0..5)
+            .map(|roll| {
+                let (row, n) = if volume.first() {
+                    exp::first_area_entry(self == AreaList::Idol, story, at, roll)
+                } else {
+                    let (_, row, n) = exp::area_entry(self.kind(), at, roll);
+                    (row, n)
+                };
+                exp::list_entry(self.rows(f), row, n)
+            })
+            .filter_map(ItemId::of_code)
+            .collect();
+        got.sort();
+        got.dedup();
+        got
+    }
 
     pub fn name(self) -> &'static str {
         match self {
@@ -58,6 +97,7 @@ impl AreaList {
             AreaList::Area => "item on the ground",
             AreaList::Idol => "Gott statue",
             AreaList::IdolSub => "Gott statue's second and third",
+            AreaList::Opened => "treasure box or breakable",
         }
     }
 
@@ -66,9 +106,15 @@ impl AreaList {
         self as i32
     }
 
-    /// Whether the list is by server and element (else by server alone).
-    pub fn by_element(self) -> bool {
-        !matches!(self, AreaList::SukaBox | AreaList::IdolSub)
+    /// Its rows a server: an element's fields each, or one for them all.
+    /// The seventh of [`AreaList::Opened`] is the story areas', which are
+    /// listed by their places.
+    fn a_server(self) -> usize {
+        match self {
+            AreaList::SukaBox | AreaList::IdolSub => 1,
+            AreaList::Opened => 7,
+            _ => 6,
+        }
     }
 }
 
@@ -88,6 +134,16 @@ pub enum Holder {
     Kite,
     /// `spcDefaultItemList`, by `charTbl` row.
     Member(u16),
+}
+
+/// How a Flag Race ends for its prize: the rank its time took (1-3), 4
+/// for one within a second of the third, else 0 (`enter_time`). Once a
+/// town has given a rank's prize three times it gives another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum RaceResult {
+    Ranked { rank: u8, gone: bool },
+    Close,
+    Unranked,
 }
 
 /// Where an item comes from.
@@ -121,6 +177,18 @@ pub enum Source {
     /// The Spring of Myst gives it as an axe: the answer that names it, or
     /// with the other axe for a piece it does not know.
     SpringAxe,
+    /// A Grunty food lying in the fields of a kind (`WORLD::SetFood`).
+    FieldFood { kind: FieldKind },
+    /// A Grunty food in a box's place (`SetItemBox`), `odds` in 100, in the
+    /// dungeons under fields of a kind.
+    DungeonFood { under: FieldKind, odds: u8 },
+    /// The same in a lake, its food for the egg too.
+    LakeFood { odds: u8 },
+    /// A town's Flag Race gives it (menu 88, from Mutation on).
+    Race { town: Town, result: RaceResult },
+    /// A breeder's gift for a Grunty grown into a kind its town has not,
+    /// while Kite has none (`BreederMenu`).
+    Breeder,
 }
 
 /// What takes an item.
@@ -162,7 +230,7 @@ impl Index {
     pub(crate) fn build(volume: Volume, b: &Battle, f: &FieldUi, n: &NewGame, pcs: &HashMap<u16, Text>) -> Index {
         let mut ix = Index::default();
         ix.shops(volume, f);
-        ix.area_lists(f);
+        ix.area_lists(volume, f);
         for (k, &code) in f.time_idol_item.iter().enumerate() {
             ix.source(ItemId::of_code(code), Source::TimeIdol { place: k as u8 + 1 });
         }
@@ -185,7 +253,48 @@ impl Index {
             let id = ItemId { category: Category::Item(Kind::Key), id: 26 + k as u16 };
             ix.use_(Some(id), Use::Food(*food));
         }
+        ix.source(Some(ItemId { category: Category::Item(Kind::Key), id: GRUNTY_FLUTE }), Source::Breeder);
+        ix.races(volume);
         ix
+    }
+
+    /// The Flag Race's prizes (`race::prizes` by server 1-4 and result).
+    fn races(&mut self, volume: Volume) {
+        if !volume.later() {
+            return;
+        }
+        let t = piney_data::tables::race::of(volume);
+        for (gone, table) in [(false, t.prizes), (true, t.prizes_gone)] {
+            for (town, row) in Town::ALL.into_iter().skip(1).zip(table) {
+                for (k, p) in row.iter().enumerate() {
+                    let result = match k {
+                        1..=3 => RaceResult::Ranked { rank: k as u8, gone },
+                        4 => RaceResult::Close,
+                        _ => RaceResult::Unranked,
+                    };
+                    // Only a rank's prize runs out.
+                    if gone && !matches!(result, RaceResult::Ranked { .. }) {
+                        continue;
+                    }
+                    self.source(
+                        ItemId::of_code(i32::from(p.cat) << 16 | i32::from(p.id)),
+                        Source::Race { town, result },
+                    );
+                }
+            }
+        }
+    }
+
+    /// The Grunty foods of the fields and the dungeons (`set_item_box`: of
+    /// 100, a box place's 10 the Golden Egg and 20 the dungeon's food, a
+    /// lake's 30 its food).
+    pub(crate) fn foods(&mut self, k: &crate::keywords::Keywords) {
+        for kind in FieldKind::ALL {
+            self.source(kind.food(), Source::FieldFood { kind });
+            self.source(Some(k.dungeon_food(kind)), Source::DungeonFood { under: kind, odds: 20 });
+            self.source(Some(ItemId::of_food(GOLDEN_EGG)), Source::DungeonFood { under: kind, odds: 10 });
+        }
+        self.source(Some(crate::keywords::lake_food()), Source::LakeFood { odds: 30 });
     }
 
     /// The items the volume's events give.
@@ -321,7 +430,7 @@ impl Index {
         let town_open = |t: Town| Server::from_index(t as i32).is_some_and(|s| open.contains(&s));
         for v in self.sources.values_mut() {
             v.retain(|s| match s {
-                Source::Shop { town, .. } => town_open(*town),
+                Source::Shop { town, .. } | Source::Race { town, .. } => town_open(*town),
                 Source::AreaList { server, .. } => open.contains(server),
                 _ => true,
             });
@@ -359,21 +468,14 @@ impl Index {
         }
     }
 
-    /// The areas' lists: index `server * 6 + element`, or `server`.
-    fn area_lists(&mut self, f: &FieldUi) {
-        let lists = [
-            f.item_box_list,
-            f.danger_item_box_list,
-            f.suka_item_box_list,
-            f.area_item_list,
-            f.idol_item_list,
-            f.idol_sub_item_list,
-        ];
-        for (list, table) in AreaList::ALL.into_iter().zip(lists) {
-            for (i, codes) in table.iter().enumerate() {
-                let (server, element) = match list.by_element() {
-                    true => (i / 6, Some((i % 6) as u8)),
-                    false => (i, None),
+    /// The areas' lists, by server and most by element.
+    fn area_lists(&mut self, volume: Volume, f: &FieldUi) {
+        for &list in AreaList::of(volume) {
+            for (i, codes) in list.rows(f).iter().enumerate() {
+                let (server, element) = match list.a_server() {
+                    1 => (i, None),
+                    n if i % n < 6 => (i / n, Some((i % n) as u8)),
+                    _ => continue,
                 };
                 let Some(server) = Server::from_index(server as i32) else { continue };
                 let mut at: HashMap<i32, (u8, u8)> = HashMap::new();
@@ -443,6 +545,11 @@ impl Index {
         }
     }
 }
+
+/// The breeder's gift (`breeder::PG_GIFT`), a key item.
+const GRUNTY_FLUTE: u16 = 49;
+/// The Golden Egg's gimmick row, any dungeon's but a lake's.
+pub(crate) const GOLDEN_EGG: i32 = 22;
 
 /// Whether member `sid`'s row of `gift_wants` is all blank entries
 /// (category 0, id 0: zero bytes in the executable). The game's check

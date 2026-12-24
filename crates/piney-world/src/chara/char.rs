@@ -9,6 +9,7 @@
 use glam::Mat4;
 use piney_data::cc::FadeBox;
 use piney_data::names;
+use piney_data::volume::{Revision, Volume};
 use piney_desktop::draw::layers::Layers;
 
 use crate::chara::body::{Body, BodyLook, root};
@@ -54,6 +55,20 @@ pub fn calc_tag_pos(world_screen: &[V4; 4], pos: V4, offset: V4, mode: i32) -> O
     Some((x, y, r))
 }
 
+/// Where a foe's life bar stands (`ccMenuCtrl::Disp`, gcmn 0x00520c64):
+/// `ccCalcTagPosChar`'s answer 160 over its feet, mode 1, and the point: 0.9
+/// of the height up when that is 1, else the very point it asked for, by
+/// which "ENEMY" stands at the screen's edge. Japan's Vol. 1 (`first`, INFJ
+/// gcmn 0x004d4014) asks at the feet and keeps that point. 0 is behind the
+/// camera.
+pub fn life_bar_pos(world_screen: &[V4; 4], pos: V4, height: F, first: bool) -> (i32, (i32, i32)) {
+    let at = |z: F| calc_tag_pos(world_screen, pos, [0, 0, z, 0], 1);
+    let asked = at(if first { 0 } else { 0x4320_0000 });
+    let res = asked.map_or(0, |t| t.2);
+    let point = if res == 1 && !first { at(ee::mul(height, 0x3f66_6666)) } else { asked };
+    (res, point.map_or((0, 0), |t| (t.0, t.1)))
+}
+
 /// `ccPlayer::W2PPos` (gcmn 0x0059b5a0) in a town: x and y less the
 /// player's, wrapped into the map's bounds; z kept; w 1.
 pub fn w2p(pos: V4, player: V4) -> V4 {
@@ -95,15 +110,7 @@ pub fn p2w(pp: V4, player: V4) -> V4 {
 /// (`INF SLUS_202.67:0x001da8b0`) for anyone at `pos`, the player at
 /// `player` and the camera at `cam` with pitch `deg1`: both points through
 /// `ccTransPosW2P`, then the one port ([`piney_battle::geom::camera_transparency`]).
-pub fn camera_transparency(
-    volume: piney_data::volume::Volume,
-    pos: V4,
-    player: V4,
-    cam: V4,
-    deg1: i16,
-    b: FadeBox,
-    hide: &mut bool,
-) -> F {
+pub fn camera_transparency(volume: Volume, pos: V4, player: V4, cam: V4, deg1: i16, b: FadeBox, hide: &mut bool) -> F {
     piney_battle::geom::camera_transparency(volume, w2p(pos, player), w2p(cam, player), deg1, b, hide)
 }
 
@@ -121,6 +128,19 @@ pub struct CharFade {
 }
 
 impl CharFade {
+    /// The fade of a character at `set_transparency`: `whole` (its
+    /// `transDist` (+0x90) off, or the eye view) starts `hide` set for
+    /// `ccGetCameraTransparency` (`fade`), which then skips the near fade.
+    /// Japan's Vol. 1 (gcmn 0x00519cbc) does not ask it then: drawn as it is.
+    pub fn by_camera(volume: Volume, set_transparency: F, whole: bool, fade: impl FnOnce(&mut bool) -> F) -> CharFade {
+        if whole && volume.revision() == Revision::InfJp {
+            return CharFade::new(set_transparency, ONE, false);
+        }
+        let mut hide = whole;
+        let fade = fade(&mut hide);
+        CharFade::new(set_transparency, fade, hide)
+    }
+
     /// The fade of a character at `set_transparency` whose camera
     /// transparency came out `fade`, `hide` as it left it.
     pub fn new(set_transparency: F, fade: F, hide: bool) -> CharFade {
@@ -284,17 +304,11 @@ impl Char {
     /// `transparency`; whether it is drawn.
     pub fn fade(&mut self, cams: &crate::camera::CamList, player: V4) -> bool {
         let cam = cams.active();
-        let mut hide = !self.trans_dist || cam.kind == crate::camera::kind::EYE;
-        let t = camera_transparency(
-            cams.volume(),
-            self.pos,
-            player,
-            cam.pos,
-            cam.deg[1],
-            FadeBox { width: self.width, height: self.height, far: FADE_FAR, fade: FADE_LEN },
-            &mut hide,
-        );
-        let f = CharFade::new(self.set_transparency, t, hide);
+        let whole = !self.trans_dist || cam.kind == crate::camera::kind::EYE;
+        let b = FadeBox { width: self.width, height: self.height, far: FADE_FAR, fade: FADE_LEN };
+        let f = CharFade::by_camera(cams.volume(), self.set_transparency, whole, |hide| {
+            camera_transparency(cams.volume(), self.pos, player, cam.pos, cam.deg[1], b, hide)
+        });
         self.transparency = f.transparency;
         self.shadow_t = f.shadow;
         self.drawn = f.drawn;
@@ -330,5 +344,23 @@ mod tests {
         assert_eq!(p, [ONE, 0, 0x4416_0000, ONE]);
         let far = w2p([0x46c3_5000, 0, 0, ONE], [0xc6c3_5000, 0, 0, ONE]); // 25000 - -25000
         assert_eq!(ee::f(far[0]), 2000.0);
+    }
+
+    /// A camera at the origin looking along y: (256, 224) the screen's
+    /// middle, 512 / y pixels a unit.
+    #[test]
+    fn a_life_bar_or_the_edge_tag() {
+        let v = |a: [f32; 4]| a.map(f32::to_bits);
+        let rows =
+            [[512.0, 0.0, 0.0, 0.0], [2048.0, 2048.0, 1000.0, 1.0], [0.0, -512.0, 0.0, 0.0], [0.0, 0.0, 2.0e6, 0.0]];
+        let ws = rows.map(v);
+        let at = |x: f32, y: f32| v([x, y, 0.0, 1.0]);
+        let bar = |pos, first| life_bar_pos(&ws, pos, 100f32.to_bits(), first);
+        assert_eq!(bar(at(0.0, 1024.0), false), (1, (256, 179)));
+        assert_eq!(bar(at(0.0, 1024.0), true), (1, (256, 224)));
+        // Past the right edge: 160 up, not 90.
+        assert_eq!(bar(at(600.0, 1024.0), false), (2, (556, 144)));
+        assert_eq!(bar(at(600.0, 1024.0), true), (2, (556, 224)));
+        assert_eq!(bar(at(0.0, -1024.0), false).0, 0);
     }
 }

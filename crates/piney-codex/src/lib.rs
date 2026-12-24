@@ -155,7 +155,7 @@ impl Codex {
             .enemies
             .iter()
             .enumerate()
-            .map(|(i, e)| enemies::Enemy::of_enemy(i, e, &race_num))
+            .map(|(i, e)| enemies::Enemy::of_enemy(v, i, e, &race_num))
             .chain(b.bosses.iter().enumerate().map(|(i, x)| enemies::Enemy::of_boss(b.enemies.len() + i, i, x)))
             .collect();
         let story = story::Story::of(v, events);
@@ -166,9 +166,10 @@ impl Codex {
         index.enemies(v, &foes, &keywords, &story, &open);
         index.story(&story);
         index.spring(f, &open);
+        index.foods(&keywords);
         Codex {
             volume: v,
-            items: items::all(b),
+            items: items::all(v, b),
             skills: b.skills.iter().enumerate().map(|(i, s)| Skill::of(i, s)).collect(),
             enemies: foes,
             members: n.chars.iter().enumerate().map(|(i, ch)| members::Member::of(i, ch, b.level_up.get(i))).collect(),
@@ -385,16 +386,19 @@ fn open_servers(story: &story::Story) -> Vec<Server> {
 }
 
 /// The volumes whose tables the tools' copy holds (`work/data`), for the
-/// tests: none on a machine without the discs.
+/// tests: none on a machine without the discs, those the port does not play
+/// yet with `PINEY_UNFINISHED`.
 #[cfg(test)]
 pub(crate) fn test_volumes() -> Vec<Volume> {
-    Volume::ALL.into_iter().filter(|&v| piney_data::store::work_tables(v).join("battle.bin").is_file()).collect()
+    let there = |v: Volume| piney_data::store::work_tables(v).join("battle.bin").is_file();
+    Volume::ALL.into_iter().filter(|&v| v.taken() && there(v)).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use items::{Category, Detail, Kind};
+    use piney_data::volume::Game;
 
     /// Every volume's tables give each category's rows, named, with the
     /// console's ids in order, and the index points at rows that exist.
@@ -442,7 +446,8 @@ mod tests {
         for v in test_volumes() {
             let c = Codex::of(v);
             let k = &c.keywords;
-            assert!(k.words.len() > 300, "{v:?}");
+            // Japan's Vol. 1 lacks six.
+            assert!(k.words.len() > if v.first() { 294 } else { 300 }, "{v:?}");
             let mut fields = 0;
             let mut story_maps = 0;
             for s in k.stories.iter().filter(|s| s.server.is_some() && s.words.is_some()) {
@@ -544,10 +549,11 @@ mod tests {
                 check(&a, &format!("story {}", s.code));
                 deep += usize::from(a.floors > 5);
             }
-            assert!(deep >= 2, "{v:?}: {deep} story dungeons past floor 5");
             assert_eq!(k.story_area(108).map(|a| a.floors), Some(10), "{v:?}");
-            let want_125 = if v == Volume::Inf { 10 } else { 15 };
-            assert_eq!(k.story_area(125).map(|a| a.floors), Some(want_125), "{v:?}");
+            // Japan's Vol. 1 ends its story areas at 117.
+            let want_125 = (!v.first()).then_some(if v.later() { 15 } else { 10 });
+            assert_eq!(k.story_area(125).map(|a| a.floors), want_125, "{v:?}");
+            assert_eq!(deep, 1 + usize::from(want_125.is_some()), "{v:?}: story dungeons past floor 5");
             // A sample of generated addresses on every server.
             let ids = |slot| k.words.iter().filter(move |w| w.slot == slot).map(|w| w.id);
             let (mut made, mut lakes) = (0, 0);
@@ -591,7 +597,9 @@ mod tests {
                 assert!(sections.iter().any(|s| s.title == "Protect"), "{v:?} {row}");
             }
             assert!(c.enemies.iter().any(|e| e.protect.is_some_and(|p| p.physical != p.magic)));
-            assert!(c.enemies.iter().any(|e| !e.guards.is_empty() && !e.effects.is_empty()));
+            // Japan's Vol. 1 has `itemRate` in Exdefense's place.
+            let guarded = c.enemies.iter().any(|e| !e.guards.is_empty() && !e.effects.is_empty());
+            assert_eq!(guarded, !v.first(), "{v:?}");
             assert!(c.enemies.iter().filter(|e| e.middle_boss).all(|e| e.gold == 0 && e.drained.is_some()));
             assert!(c.enemies.iter().any(|e| e.drained_form));
         }
@@ -633,7 +641,7 @@ mod tests {
             };
             assert_eq!(blank, want, "{v:?}");
             let gifts = c.items.iter().filter(|i| c.uses(i.id).iter().any(|u| matches!(u, Use::Gift { .. }))).count();
-            assert!(if v == Volume::Inf { gifts == 1 } else { gifts > 5 }, "{v:?}: {gifts}");
+            assert!(if v.later() { gifts > 5 } else { gifts == 1 }, "{v:?}: {gifts}");
         }
     }
 
@@ -674,7 +682,7 @@ mod tests {
             let later = c.traders.iter().filter(|t| t.row.is_some_and(|r| r >= 48) && t.kind == Kind::Walking);
             let rows = newgame::of(v).npc_trade.iter().skip(48);
             let stocked = rows.filter(|l| l.iter().any(|t| t.lst.category >= 0 && t.lst.num > 0)).count();
-            assert_eq!(later.count(), if v == Volume::Inf { 0 } else { stocked }, "{v:?}");
+            assert_eq!(later.count(), if v.later() { stocked } else { 0 }, "{v:?}");
             assert!(v != Volume::Qua || stocked == 6);
             assert_eq!(c.ladders.len(), 10);
             for l in &c.ladders {
@@ -690,17 +698,19 @@ mod tests {
     #[test]
     fn servers_the_gate_opens() {
         use piney_data::world::Server::*;
-        let want = |v| match v {
-            Volume::Inf => vec![Delta, Theta],
-            Volume::Mut => vec![Delta, Theta, Lambda],
-            Volume::Out => vec![Delta, Theta, Lambda, Sigma],
-            Volume::Qua => vec![Delta, Theta, Lambda, Sigma, Omega],
+        let want = |v: Volume| match v.game() {
+            Game::Infection => vec![Delta, Theta],
+            Game::Mutation => vec![Delta, Theta, Lambda],
+            Game::Outbreak => vec![Delta, Theta, Lambda, Sigma],
+            Game::Quarantine => vec![Delta, Theta, Lambda, Sigma, Omega],
         };
         for v in test_volumes() {
             let c = Codex::of(v);
             assert_eq!(c.servers(), want(v), "{v:?}");
-            assert_eq!(c.server_label(Delta), "Δ Mac Anu");
-            assert_eq!(c.server_label(Omega), "Ω Lia Fail");
+            let (delta, omega) =
+                v.region().pick(("Δ Mac Anu", "Ω Lia Fail"), ("Δ(デルタ) マク・アヌ", "Ω(オメガ) リア・ファイル"));
+            assert_eq!(c.server_label(Delta), delta);
+            assert_eq!(c.server_label(Omega), omega);
             for i in &c.items {
                 for s in c.sources(i.id) {
                     match s {
@@ -715,6 +725,63 @@ mod tests {
         }
     }
 
+    /// Each Grunty food has the fields or the dungeons that hold it; the
+    /// area page names the area's.
+    #[test]
+    fn grunty_foods_by_field_and_dungeon() {
+        use keywords::FieldKind;
+        let food = |row| ItemId::of_food(row);
+        for v in test_volumes() {
+            let c = Codex::of(v);
+            let lies = |id| {
+                let s = c.sources(id).iter();
+                s.filter(|s| {
+                    matches!(s, Source::FieldFood { .. } | Source::DungeonFood { .. } | Source::LakeFood { .. })
+                })
+                .cloned()
+                .collect()
+            };
+            let none: Vec<i32> = (22..38).filter(|&r| Vec::is_empty(&lies(food(r)))).collect();
+            assert!(none.is_empty(), "{v:?}: {none:?}");
+            assert_eq!(lies(food(33)), [Source::LakeFood { odds: 30 }], "{v:?}");
+            assert_eq!(lies(food(25)), [Source::FieldFood { kind: FieldKind::Cactus }], "{v:?}");
+            let under = |under| Source::DungeonFood { under, odds: 20 };
+            assert_eq!(lies(food(34)), [under(FieldKind::Ruins), under(FieldKind::Meadow)], "{v:?}");
+            assert_eq!(lies(food(22)).len(), 11, "{v:?}: the Golden Egg");
+            // A story area's page: its kind of field and both its foods.
+            let k = &c.keywords;
+            for a in k.stories.iter().filter_map(|s| k.story_area(s.code)) {
+                assert_eq!(a.foods.field.is_none(), a.lake() || a.story_map, "{v:?} {:?}", a.story);
+                assert!(a.foods.lake.is_none() || a.lake(), "{v:?} {:?}", a.story);
+                let what = &c.area_sections(&a)[0];
+                assert!(what.links().contains(&Link::Item(a.foods.dungeon)), "{v:?} {:?}", a.story);
+            }
+        }
+    }
+
+    /// The Flag Race's prizes are Mutation's on, in the open towns with a
+    /// ranch; the breeder's flute is every volume's.
+    #[test]
+    fn race_prizes_and_the_flute() {
+        let flute = ItemId { category: Category::Item(Kind::Key), id: 49 };
+        for v in test_volumes() {
+            let c = Codex::of(v);
+            assert_eq!(c.sources(flute), [Source::Breeder], "{v:?}");
+            let mut towns: Vec<Town> = Vec::new();
+            for i in &c.items {
+                towns.extend(c.sources(i.id).iter().filter_map(|s| match s {
+                    Source::Race { town, .. } => Some(*town),
+                    _ => None,
+                }));
+            }
+            towns.sort_by_key(|&t| t as i32);
+            towns.dedup();
+            let open = c.servers().len();
+            let want: &[Town] = if v.later() { &Town::ALL[1..open] } else { &[] };
+            assert_eq!(towns, want, "{v:?}");
+        }
+    }
+
     /// Data Drain sources come only from enemies the game puts in front of
     /// the player and a drain can take; the rest say they are not placed;
     /// each volume's boss fights place their rows; a drain table names an
@@ -722,11 +789,11 @@ mod tests {
     #[test]
     fn drains_only_from_enemies_met() {
         use crate::describe::Part;
-        let boss_rows = |v| match v {
-            Volume::Inf => vec![0],
-            Volume::Mut => vec![1, 10, 12, 2, 11],
-            Volume::Out => vec![3, 13, 4, 40, 41],
-            Volume::Qua => vec![5, 13, 6, 42, 43, 15, 7, 8, 9, 44, 45, 46, 47, 48],
+        let boss_rows = |v: Volume| match v.game() {
+            Game::Infection => vec![0],
+            Game::Mutation => vec![1, 10, 12, 2, 11],
+            Game::Outbreak => vec![3, 13, 4, 40, 41],
+            Game::Quarantine => vec![5, 13, 6, 42, 43, 15, 7, 8, 9, 44, 45, 46, 47, 48],
         };
         for v in test_volumes() {
             let c = Codex::of(v);
@@ -770,17 +837,16 @@ mod tests {
     fn names_have_no_escapes_left() {
         for v in test_volumes() {
             let c = Codex::of(v);
-            let names = c
-                .enemies
-                .iter()
-                .map(|e| e.name.plain())
-                .chain(c.items.iter().map(|i| i.name.plain()))
-                .chain(c.skills.iter().map(|s| s.name.plain()));
-            for n in names {
+            let others = c.items.iter().map(|i| i.name.plain()).chain(c.skills.iter().map(|s| s.name.plain()));
+            // Japan's names of the foes a Data Drain cures hold signs of
+            // their own, `#` and `%` among them.
+            let foes = c.enemies.iter().map(|e| (e.name.plain(), v.first() && e.drained.is_some()));
+            for (n, signs) in foes.chain(others.map(|n| (n, false))) {
                 assert!(!n.chars().any(|ch| ch.is_control() || ('\u{f0000}'..).contains(&ch)), "{v:?} {n:?}");
-                assert!(!n.contains('#') && !n.contains('%'), "{v:?} {n:?}");
+                assert!(signs || !n.contains(['#', '%']), "{v:?} {n:?}");
             }
-            assert!(c.enemies.iter().any(|e| e.name.plain() == "Maga*umk\\ro"), "{v:?}");
+            let corrupted = v.region().pick("Maga*umk\\ro", "マガ#ム@ロ");
+            assert!(c.enemies.iter().any(|e| e.name.plain() == corrupted), "{v:?}");
         }
     }
 

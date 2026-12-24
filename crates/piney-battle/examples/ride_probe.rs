@@ -160,7 +160,7 @@ impl RideWorld for Script {
     fn camera_set_manual(&mut self, pos_view: V4) {
         self.calls.push(format!("[\"cameraSetManual\",{}]", list(pos_view)));
     }
-    fn camera_set(&mut self) {
+    fn camera_set(&mut self, _pos: V4) {
         self.calls.push("[\"cameraSet\"]".into());
     }
     fn camera_transparency(&mut self, pos: V4, width: u32, height: u32, far: u32, len: u32) -> (u32, bool) {
@@ -180,6 +180,9 @@ impl RideWorld for Script {
     fn leg(&mut self, name: &str) -> V4 {
         self.calls.push(format!("[\"GetObjAdrsF\",\"{name}\"]"));
         self.leg.pop_front().unwrap_or([0; 4])
+    }
+    fn head(&mut self) -> V4 {
+        self.leg(piney_data::names::OBJ_T0_HEAD)
     }
     fn draw(&mut self, _pos: V4, set_transparency: u32) -> u32 {
         self.calls.push(format!("[\"Draw\",{set_transparency}]"));

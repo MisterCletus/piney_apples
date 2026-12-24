@@ -14,6 +14,7 @@ use crate::ee::{self, F, ONE, V4};
 use crate::effect::{Burst, EffectCtrl, KindDef, Next, ONE_VECTOR};
 use crate::element::drawelm::{self, DrawElm};
 use crate::element::{Base, Element};
+use crate::particle::cc_particle_explode;
 use crate::spell::fall::eff_skill_break_se;
 use crate::spell::{attr, camera_shake, check_camera_shake_range, first, noise};
 use crate::{CharRef, Cx, Event, effect::debris, effect::thunder, effect::tornado, element::ring, space};
@@ -75,19 +76,20 @@ fn middle(cx: &Cx, ch: CharRef) -> V4 {
 /// on its own `posT`, the target's feet when it was made (MUT main
 /// 0x001db248 and 0x001e08f8).
 fn piece_aim(ctrl: &EffectCtrl, cx: &Cx, i: usize, t: CharRef) -> V4 {
-    if cx.assets.volume == Volume::Inf { middle(cx, t) } else { ctrl.effects[i].pos_t }
+    if cx.assets.volume.later() { ctrl.effects[i].pos_t } else { middle(cx, t) }
 }
 
 /// `ccSkill::ConvergenceSystem` (gcmn 0x00578060). From Mutation on (MUT
 /// gcmn 0x0059d930) count 20 keeps the target's position in `t_pos_req`,
 /// which the sounds and the shake then aim at ([`Spell::aim`](crate::spell::Spell::aim)), and the
 /// caster is let go at count 93 or at the end, whichever is first, instead
-/// of at count 40.
+/// of at count 40. Vol. 1 of Japan's (gcmn 0x00525440) burst shakes the
+/// camera from any distance.
 pub fn convergence_system(ctrl: &mut EffectCtrl, cx: &mut Cx, k: usize) {
     const RELEASE: i16 = 93;
     let attr = cx.spells.runs[k].attr(&cx.spells.data);
     let s = cx.spells.runs[k].clone();
-    let inf = cx.assets.volume == Volume::Inf;
+    let inf = !cx.assets.volume.later();
     let aim = s.aim(cx.assets.volume);
     let listed = |cx: &Cx| s.target.is_some_and(|t| cx.host.check_target(t));
     match s.count {
@@ -194,7 +196,7 @@ pub fn convergence_system(ctrl: &mut EffectCtrl, cx: &mut Cx, k: usize) {
                 _ => None,
             };
             crate::spell::damage(cx, &s);
-            if check_camera_shake_range(cx, aim) {
+            if cx.first() || check_camera_shake_range(cx, aim) {
                 noise(cx, 10);
                 camera_shake(cx, 0, 2, 10, 0);
             }
@@ -221,14 +223,14 @@ pub fn convergence_system(ctrl: &mut EffectCtrl, cx: &mut Cx, k: usize) {
 }
 
 /// `effSkillChargeObject(tp, type, level)` (main 0x001d5da0): the
-/// controller -18 on `tp`, life 200, its level (4 bits), the counters
-/// clear. Its `posT` is the target's feet; from Mutation on (MUT main
-/// 0x001eb708) its middle, which the pieces fly to.
+/// controller -18 on `tp`, life 200 (300 on Vol. 1 of Japan, 0x001cb8f0),
+/// its level (4 bits), the counters clear. Its `posT` is the target's feet;
+/// from Mutation on (MUT main 0x001eb708) its middle, which the pieces fly to.
 pub fn eff_skill_charge_object(ctrl: &mut EffectCtrl, cx: &mut Cx, tp: CharRef, ty: i32, level: i32) -> Option<usize> {
     let i = ctrl.new_effect(cx, CHARGE)?;
-    let pos = if cx.assets.volume == Volume::Inf { cx.host.char_pos(tp) } else { middle(cx, tp) };
+    let pos = if cx.assets.volume.later() { middle(cx, tp) } else { cx.host.char_pos(tp) };
     let e = &mut ctrl.effects[i];
-    e.life_time = 200;
+    e.life_time = if cx.first() { 300 } else { 200 };
     e.target = Some(tp);
     e.pos_t = pos;
     e.param = ty;
@@ -268,7 +270,8 @@ pub fn charge_post(ctrl: &mut EffectCtrl, cx: &mut Cx, i: usize) {
         ctrl.effects[i].end_flag = true;
     }
     let e = &mut ctrl.effects[i];
-    if i32::from(e.age) >= i32::from(e.life_time) - 2 {
+    // Vol. 1 of Japan's does not give up on pieces that never come in.
+    if !cx.first() && i32::from(e.age) >= i32::from(e.life_time) - 2 {
         e.temp[0] = 99;
     }
 }
@@ -310,7 +313,7 @@ pub fn eff_skill_charge_obj(
         _ => return None,
     };
     let i = ctrl.new_effect(cx, id)?;
-    let c = if cx.assets.volume == Volume::Inf { middle(cx, tp) } else { at };
+    let c = if cx.assets.volume.later() { at } else { middle(cx, tp) };
     let f = ee::sub(ee::add(f, ee::from_int((rn & 0xff0) % 20)), 0x4120_0000);
     let tilt = ee::deg2rad((rn % 24576 - 9216) as i16);
     let r = ee::mul(f, ee::cosf(tilt));
@@ -331,7 +334,7 @@ pub fn eff_skill_charge_obj(
         ctrl.effects[i].rot = [0, 0, ee::deg2rad(a.wrapping_add(16384)), 0];
     }
     // Dark, wind, water: ccClump::SetFogSw(1) (0x001d6358).
-    ctrl.effects[i].fog_sw = matches!(ty & 0xfc, attr::DARK | attr::WIND | attr::WATER);
+    ctrl.effects[i].fog_sw = cx.fogged() && matches!(ty & 0xfc, attr::DARK | attr::WIND | attr::WATER);
     let pos = cx.host.char_pos(tp);
     let eff_iv = cx.spells.data.convergence.eff_iv;
     let e = &mut ctrl.effects[i];
@@ -394,7 +397,7 @@ pub fn piece_pre(ctrl: &mut EffectCtrl, cx: &mut Cx, i: usize) -> Next {
 /// The pieces' case of the second chain (main 0x001cafdc): moving, the
 /// piece counts itself in (the controller's temp[0] + 1) and ends when it
 /// is within |velocity| of where it flies ([`piece_aim`]), when the target
-/// is gone, or a frame before its life ends.
+/// is gone, or, but on Vol. 1 of Japan, a frame before its life ends.
 pub fn piece_post(ctrl: &mut EffectCtrl, cx: &mut Cx, i: usize) {
     if ctrl.effects[i].flags == 0 {
         return;
@@ -418,7 +421,7 @@ pub fn piece_post(ctrl: &mut EffectCtrl, cx: &mut Cx, i: usize) {
         _ => arrive(ctrl),
     }
     let e = &ctrl.effects[i];
-    if e.end_flag {
+    if e.end_flag || cx.first() {
         return;
     }
     if i32::from(e.age) >= i32::from(e.life_time) - 1 {
@@ -573,6 +576,13 @@ impl ConvergenceElement {
         }
     }
 
+    /// Whether a piece coming out is to be heard: America's discs look at
+    /// `m_generateSEOne` as it was when `Main` began, so every piece of that
+    /// frame is; Vol. 1 of Japan's looks at it now, so only the first.
+    fn unheard(&self, cx: &Cx, at_start: i32) -> bool {
+        (if cx.first() { self.generate_se_one } else { at_start }) == 0
+    }
+
     /// Inline `AnimateFade` and `AnimateScale` of a piece growing: true
     /// once both are over.
     fn grow(a: &mut crate::element::Animate) -> bool {
@@ -625,7 +635,7 @@ impl ConvergenceElement {
                 done = false;
                 continue;
             }
-            if gen_se == 0 {
+            if self.unheard(cx, gen_se) {
                 cx.raise(Event::Sound3d { se: 63, pos: self.t_pos });
                 self.generate_se_one = 1;
             }
@@ -656,9 +666,14 @@ impl ConvergenceElement {
                     let life = slot.life;
                     slot.life = life - 1;
                     if life < 0 || slot.elm.base.anim.animate_pos(player, bounds) {
-                        self.shock3(ctrl, cx, pos);
-                        if i == n - 1 && self.base.attr == attr::THUNDER {
-                            self.thunder_generator(cx);
+                        if cx.first() {
+                            // The game leaves the ring's turn unset.
+                            self.shock_first(ctrl, cx, pos, [0; 4]);
+                        } else {
+                            self.shock3(ctrl, cx, pos);
+                            if i == n - 1 && self.base.attr == attr::THUNDER {
+                                self.thunder_generator(cx);
+                            }
                         }
                         self.shock_se(cx);
                         self.elements[i].elm.base.del_flag = 1;
@@ -691,7 +706,7 @@ impl ConvergenceElement {
                 0 => {
                     self.elements[i].interval -= 1;
                     if self.elements[i].interval <= 0 {
-                        if gen_se == 0 {
+                        if self.unheard(cx, gen_se) {
                             self.generate_se_one = 1;
                             cx.raise(Event::Sound3d { se: 63, pos });
                         }
@@ -758,7 +773,15 @@ impl ConvergenceElement {
             return;
         }
         let tp = self.t_pos;
-        self.shock4(ctrl, cx, tp);
+        if cx.first() {
+            for i in 0..self.elements.len().min(10) {
+                let a = &self.elements[i].elm.base.anim;
+                let (pos, dirc) = (a.pos, a.dirc);
+                self.shock_first(ctrl, cx, pos, dirc);
+            }
+        } else {
+            self.shock4(ctrl, cx, tp);
+        }
         cx.raise(Event::Sound3d { se: 56, pos: tp });
         cx.raise(Event::Sound3d { se: 35, pos: tp });
         if self.base.attr == attr::WATER {
@@ -824,6 +847,37 @@ impl ConvergenceElement {
                 );
             }
             _ => {}
+        }
+    }
+
+    /// Vol. 1 of Japan's `Shock(pos, dirc)` (gcmn 0x004a4a80), of both
+    /// levels: the element's ring, water's debris, fire's two bursts.
+    fn shock_first(&mut self, ctrl: &mut EffectCtrl, cx: &mut Cx, pos: V4, dirc: V4) {
+        let r = [ee::deg2rad(-16384), 0, cx.rand_f(ee::PI), ONE];
+        let atr = self.base.attr & 0xfc;
+        let ring = match atr {
+            attr::WATER => {
+                let burst = Burst { p: pos, r, v: 0x4234_0000, n: self.base.level * 5 / 2 };
+                debris::eff_radiate_something(ctrl, cx, burst, atr);
+                161
+            }
+            attr::FIRE => {
+                for up in [0x4170_0000, 0x4120_0000] {
+                    cc_particle_explode(cx, pos, [0, 0, up, ONE], 0x40a0_0000, 1);
+                }
+                162
+            }
+            attr::THUNDER => 161,
+            attr::DARK => 165,
+            attr::WIND => 164,
+            _ => -1,
+        };
+        if ring != -1 {
+            ring::eff_summon_ring_element(cx, pos, dirc, ring);
+        }
+        if check_camera_shake_range(cx, self.t_pos) {
+            noise(cx, 20);
+            camera_shake(cx, 2, 2, 20, 2);
         }
     }
 

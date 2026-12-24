@@ -74,11 +74,13 @@ impl OptionTexts {
     pub fn of(volume: piney_data::volume::Volume) -> OptionTexts {
         use crate::tables::piece;
         use piney_data::tables::sjis::encode;
-        use piney_desktop::event::dtmenu::slots;
+        use piney_desktop::draw::kanji::slots::slots;
         let d = piney_data::tables::dtmenu::of(volume);
         let f = piney_data::tables::fieldui::of(volume);
+        let slots = |words| slots(volume, words);
         let two = |l: &[&str]| [piece(l, 0), piece(l, 1)];
-        let pair = |l: &[&[&str]]| [two(l[0]), two(l[1])];
+        // A page the disc has not (Japan's voices and subtitles) has no lines.
+        let pair = |l: &[&[&str]]| [0, 1].map(|k| l.get(k).map(|l| two(l)).unwrap_or_default());
         let help = d.help;
         OptionTexts {
             ctrl: slots(d.ctrl),
@@ -334,9 +336,10 @@ fn on_off(menu: i16) -> OnOff {
 
 /// Whether a page's information shows both lines: Infection's Data Drain
 /// page (INF gcmn 0x0054080c); the rest show the first, and so does Data
-/// Drain's from Mutation (MUT 0x0055f390, OUT 0x0055aad0).
+/// Drain's from Mutation (MUT 0x0055f390, OUT 0x0055aad0) and on Japan's
+/// Vol. 1.
 fn two_lines(menu: i16, v: Volume) -> bool {
-    menu == 18 && v == Volume::Inf
+    menu == 18 && !v.later() && !v.first()
 }
 
 /// Whether the save's value stands for row 0 ("on") and for row 1 ("off").

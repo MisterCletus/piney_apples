@@ -12,7 +12,7 @@ pub mod sound;
 pub mod statics;
 
 use crate::context::Gen;
-use crate::volume::Volume;
+use crate::volume::{Region, Volume};
 
 /// What makes a placement group's file for a volume: None where the
 /// volume has no such table.
@@ -26,6 +26,15 @@ pub struct Placement {
     /// piney-data's root.
     pub ty: &'static str,
     pub make: Maker,
+}
+
+/// The disc `v`, once its program's own `volumeNum` agrees.
+fn numbered(v: Volume, volume_num: u32) -> Result<Volume, String> {
+    if i64::from(volume_num) == i64::from(v.number()) {
+        Ok(v)
+    } else {
+        Err(format!("{}: its volumeNum is {volume_num}, not {}", v.tag(), v.number()))
+    }
 }
 
 /// The placement groups, by their file's name.
@@ -58,10 +67,12 @@ pub const GROUPS: &[Placement] = &[
     },
 ];
 
-/// `make` for the volume once its programs and Infection's are read
-/// ([`Gen::load`]).
+/// `make` for the volume once its programs are read ([`Gen::load`]), and
+/// Infection's for the American volumes, whose names come from it.
 fn read(cx: &Gen, v: Volume, make: Maker) -> Result<Option<Vec<u8>>, String> {
-    cx.load(Volume::Inf)?;
+    if v.region() == Region::America {
+        cx.load(Volume::Inf)?;
+    }
     cx.load(v)?;
     make(cx, v)
 }

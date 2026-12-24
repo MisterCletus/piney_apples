@@ -14,11 +14,13 @@ use crate::event::{Event, Events, Who};
 use crate::geom::{F, ONE, V4, add, atan2f, cosf, div, fptoui, from_int, le, lt, mul, neg, sinf, sub};
 use crate::param::{AiParam, cond};
 use crate::party::ai::SysMsg;
-use crate::party::ai::{Call, Crew, Ctx, Game, Runtime, Spc, skill_check_type};
+use crate::party::ai::{Call, Chat, Crew, Ctx, Game, Runtime, Spc, skill_check_type};
+use crate::party::collide::{FAR, Mover};
 use crate::party::follow;
 use crate::rand::Rng;
 use crate::rules::BattleCx;
 use crate::rules::affect::{self, AffectCtx};
+use crate::rules::damage::estimate;
 use crate::rules::exp::Party;
 use crate::scene::Scene;
 use crate::tables::Tables;
@@ -179,7 +181,6 @@ pub enum Out {
 }
 
 const F_3: F = 0x4040_0000;
-const F_8: F = 0x4100_0000;
 const HALF: F = 0x3f00_0000;
 const F_20: F = 0x41a0_0000;
 const F_30: F = 0x41f0_0000;
@@ -188,10 +189,9 @@ const F_78: F = 0x429c_0000;
 const F_256: F = 0x4380_0000;
 /// 1.375f: the run clip's speed over `speedRate`.
 const F_1_375: F = 0x3fb0_0000;
-const F_7000: F = 0x45da_c000;
+const K_100000: F = 0x47c3_5000;
 /// `ccLandHitCheck`'s mask for the ground, `ccHitCheckLM2`'s for walls.
 pub const LAND_MASK: u32 = 0x2000_0001;
-pub const WALL_MASK: u32 = 0x4000_0001;
 
 /// Bits of the word at +0xe0 ([`crate::chara::SpcChar::flags`]) beyond
 /// [`spc_flag`].
@@ -497,7 +497,7 @@ impl Frame<'_> {
             }
         }
         let ch = &mut self.scene.chars[me];
-        if ch.cond[cond::POISON] != 0 && env.menu_type == -1 {
+        if ch.cond[cond::POISON] != 0 && chara::poison_runs(self.t.volume, env) {
             ch.cond[cond::POISON] = ch.cond[cond::POISON].wrapping_sub(1);
             if cmod(i32::from(ch.cond[cond::POISON]), 90) == 0 && !(is_pc && ch.no_death) {
                 let v = at_least_1(i32::from(ch.max_hp) / 100);
@@ -554,28 +554,12 @@ impl Frame<'_> {
         self.world.call(c, self.scene, self.crew, self.rng);
     }
 
-    /// `ccSkillDamageValue(this, tp, sid)` (0x00594e90), 0 with no target.
-    fn value(&self, me: usize, tp: Option<usize>, sid: i32) -> i32 {
-        let Some(tp) = tp else { return 0 };
-        let (a, b) = (self.scene.listed(me), self.scene.listed(tp));
-        crate::rules::damage::skill_damage_value(
-            self.t,
-            &self.scene.view(me),
-            &self.scene.view(tp),
-            sid,
-            a,
-            b,
-            &Env::default(),
-        )
-        .dmg
-    }
-
     /// `ccAISysMsgSendP(0x10008, -1, id, id, 0, 0, estimate, tp)`: the
     /// damage about to be dealt, to the party at once.
     fn announce(&mut self, me: usize, sid: i32) {
         let tp = self.sp(me).target_char;
         let id = self.crew.sys_msg_id(me) as u16;
-        let v = self.value(me, tp, sid);
+        let v = estimate(self.t, self.scene, me, tp, sid);
         self.crew.send(SysMsg::new(0x10008, id, id).carrying(v, tp), 0);
     }
 
@@ -622,8 +606,10 @@ impl Frame<'_> {
     }
 
     /// `ccFellow::Main()` (gcmn 0x0041b5f0): the member's frame (see the
-    /// module's table).
+    /// module's table). Japan's Vol. 1 (gcmn 0x003fbe40) looks at a member
+    /// falling, called back or leaving before it places him.
     pub fn main(&mut self, me: usize) {
+        let first = self.first();
         sync_in(self.scene, self.crew, me);
         let w = ((self.scene.chars[me].spc_char.flags >> flag::WEAPON_SHIFT) as i32) << 30 >> 30;
         if w == -1 {
@@ -633,72 +619,26 @@ impl Frame<'_> {
             self.out.push(Out::EquipWeapon);
             *self.flags(me) |= 3 << flag::WEAPON_SHIFT;
         }
-        let manual = self.manual(me);
         let c = &self.scene.chars[me];
-        let fl = if c.id() == 8 && self.game.event_lock == 1 && manual && c.no_death {
+        let fl = if !first && c.id() == 8 && self.game.event_lock == 1 && self.manual(me) && c.no_death {
             -1
         } else {
             i32::from(c.cond[cond::DEAD])
         };
         let env = *self.env;
         self.calc_real(me, fl, &env);
-        if chara::check_level_up(self.t, &mut self.scene.chars[me]) != 0 && self.sp(me).act_num != act::AWAY {
-            self.out.push(Out::LevelUp);
+        if !first {
+            self.placed(me);
         }
-        self.frame_pos(me);
-        self.spc(me).move_pos = crate::geom::VF0;
-        if !manual && self.world.trans_mode() {
-            let dc = self.world.trans_center();
-            let dc = World::w2p(&mut *self.world, dc);
-            let disk = self.sp(me).disk_offset;
-            let c = &mut self.scene.chars[me];
-            c.pos_p = crate::geom::vadd(dc, disk);
-            c.pos_p[3] = ONE;
-            c.pos = self.world.p2w(c.pos_p);
-        }
-        if self.scene.chars[me].cond[cond::DEAD] == 2 {
-            let c = &mut self.scene.chars[me];
-            let n = c.spc_char.cnt;
-            c.spc_char.cnt = n.wrapping_sub(1);
-            if n < 0 {
-                c.spc_char.cnt = 0;
-                c.anm_flag = 1;
-                c.spc_char.act_num_old = act::LYING;
-                c.cond[cond::DEAD] = 3;
-                let pos = c.pos;
-                self.spc(me).act_num = act::LYING;
-                self.out.push(Out::OpenBox { pos });
-                self.out.push(Out::OpenBox { pos });
-            }
-        }
-        let c = &self.scene.chars[me];
-        if c.spc_char.flags & flag::RECALL != 0 && party_flag(c) < 0 && self.sp(me).act_num == act::AWAY {
-            let c = &mut self.scene.chars[me];
-            c.spc_char.flags &= !flag::RECALL;
-            c.party_flag = 1;
-            self.spc(me).act_num = act::TRANSFER_IN;
-            if let Some(a) = self.crew.ais.get_mut(&me) {
-                a.invite_flag = true;
-                a.act_type = 95;
-                a.arrival_chat_cnt = -1;
-            }
-        }
-        if party_flag(&self.scene.chars[me]) == -2 && self.sp(me).act_num == act::AWAY {
-            let id = self.crew.ais.get(&me).map_or(-1, |a| a.sys_msg.id);
-            self.crew.withdraw(id);
-            if delete_cmnd(self.scene, me) {
-                self.out.push(Out::DeleteCmnd);
-            }
-            if self.sp(me).body_hit.sw {
-                let mut hit = self.sp(me).body_hit;
-                self.world.hit_switch(me, &mut hit, false);
-                self.spc(me).body_hit = hit;
-            }
-            *self.flags(me) |= flag::EXIT;
+        self.falling(me);
+        if self.called(me) {
             sync_out(self.scene, self.crew, me);
             return;
         }
-        if self.has_ai(me) && !self.field.gho_flag {
+        if first {
+            self.placed(me);
+        }
+        if self.has_ai(me) && (first || !self.field.gho_flag) {
             self.brains(me);
         }
         let c = &self.scene.chars[me].cond;
@@ -731,14 +671,16 @@ impl Frame<'_> {
         s.transparency = cloak;
         s.set_transparency = cloak;
         if self.scene.chars[me].spc_char.flags & flag::DISP != 0 {
-            let arms = if self.world.draw(me) {
-                let dead = self.scene.chars[me].cond[cond::DEAD];
-                let s = self.sp(me);
-                (dead == 0 || (s.ghost && dead == 4)) && !matches!(s.act_num, 12..=14)
-            } else {
-                false
-            };
-            self.out.push(if arms { Out::ArmsEffect } else { Out::ClearArmsEffect });
+            let drawn = self.world.draw(me);
+            let dead = self.scene.chars[me].cond[cond::DEAD];
+            let s = self.sp(me);
+            let arms =
+                (drawn || first) && (dead == 0 || ((s.ghost || first) && dead == 4)) && !matches!(s.act_num, 12..=14);
+            if arms {
+                self.out.push(Out::ArmsEffect);
+            } else if !first {
+                self.out.push(Out::ClearArmsEffect);
+            }
         }
         let s = self.spc(me);
         if s.disp_wait != 0 {
@@ -762,6 +704,77 @@ impl Frame<'_> {
         sync_out(self.scene, self.crew, me);
     }
 
+    /// A level gained shown, and the member's place for the frame: his own,
+    /// or his spot on the disk while one carries the party.
+    fn placed(&mut self, me: usize) {
+        if chara::check_level_up(self.t, &mut self.scene.chars[me]) != 0 && self.sp(me).act_num != act::AWAY {
+            self.out.push(Out::LevelUp);
+        }
+        self.frame_pos(me);
+        self.spc(me).move_pos = crate::geom::VF0;
+        if !self.manual(me) && self.world.trans_mode() {
+            let dc = self.world.trans_center();
+            let dc = World::w2p(&mut *self.world, dc);
+            let disk = self.sp(me).disk_offset;
+            let c = &mut self.scene.chars[me];
+            c.pos_p = crate::geom::vadd(dc, disk);
+            c.pos_p[3] = ONE;
+            c.pos = self.world.p2w(c.pos_p);
+        }
+    }
+
+    /// A member falling (`dead` 2) lies down when his count runs out.
+    fn falling(&mut self, me: usize) {
+        if self.scene.chars[me].cond[cond::DEAD] == 2 {
+            let c = &mut self.scene.chars[me];
+            let n = c.spc_char.cnt;
+            c.spc_char.cnt = n.wrapping_sub(1);
+            if n < 0 {
+                c.spc_char.cnt = 0;
+                c.anm_flag = 1;
+                c.spc_char.act_num_old = act::LYING;
+                c.cond[cond::DEAD] = 3;
+                let pos = c.pos;
+                self.spc(me).act_num = act::LYING;
+                self.out.push(Out::OpenBox { pos });
+                self.out.push(Out::OpenBox { pos });
+            }
+        }
+    }
+
+    /// A member away: called back, he is transferred in; dismissed, he is
+    /// gone (true, his frame over).
+    fn called(&mut self, me: usize) -> bool {
+        let first = self.first();
+        let c = &self.scene.chars[me];
+        if c.spc_char.flags & flag::RECALL != 0 && party_flag(c) < 0 && self.sp(me).act_num == act::AWAY {
+            let c = &mut self.scene.chars[me];
+            c.spc_char.flags &= !flag::RECALL;
+            c.party_flag = 1;
+            self.spc(me).act_num = act::TRANSFER_IN;
+            if let Some(a) = self.crew.ais.get_mut(&me) {
+                a.invite_flag = true;
+                a.act_type = if first { 3 } else { 95 };
+                a.arrival_chat_cnt = -1;
+            }
+        }
+        if party_flag(&self.scene.chars[me]) == -2 && self.sp(me).act_num == act::AWAY {
+            let id = self.crew.ais.get(&me).map_or(-1, |a| a.sys_msg.id);
+            self.crew.withdraw(id);
+            if delete_cmnd(self.scene, me) {
+                self.out.push(Out::DeleteCmnd);
+            }
+            if self.sp(me).body_hit.sw {
+                let mut hit = self.sp(me).body_hit;
+                self.world.hit_switch(me, &mut hit, false);
+                self.spc(me).body_hit = hit;
+            }
+            *self.flags(me) |= flag::EXIT;
+            return true;
+        }
+        false
+    }
+
     /// `posP = W2P(pos); pos = P2W(posP)`.
     fn frame_pos(&mut self, me: usize) {
         let p = World::w2p(&mut *self.world, self.scene.chars[me].pos);
@@ -772,7 +785,12 @@ impl Frame<'_> {
     /// `ccAI::Brains()` (gcmn 0x0057ca00) for the member, its calls made
     /// on the frame's runtime.
     fn brains(&mut self, me: usize) -> i32 {
-        let mut ctx = Ctx {
+        self.ctx().brains(me)
+    }
+
+    /// The decisions' view of this frame.
+    fn ctx(&mut self) -> Ctx<'_> {
+        Ctx {
             t: self.t,
             scene: &mut *self.scene,
             party: self.party,
@@ -782,8 +800,7 @@ impl Frame<'_> {
             ents: self.ents,
             rng: &mut *self.rng,
             rt: &mut *self.world,
-        };
-        ctx.brains(me)
+        }
     }
 
     /// `ccFellow::Move()` (gcmn 0x0041bc50): the step this frame
@@ -821,104 +838,56 @@ impl Frame<'_> {
         s.now_speed = mul(mul(sv, spd), rate);
     }
 
-    /// `ccSpcChar::HitCheck(movePos)` (gcmn 0x0059ee20): the move checked
-    /// against the other bodies and the walls (the rules are in
-    /// docs/engine/battle.md, "Collision"). Returns 1 when a party member's
-    /// body (kind 2) was touched, plus 2 when a push left less than 1 (8
-    /// running) of move on the ground.
+    /// `ccSpcChar::HitCheck(movePos)` (gcmn 0x0059ee20) on the member
+    /// ([`Mover::check`]). Returns 1 when a party member's body (kind 2)
+    /// was touched, plus 2 when a push left less than 1 (8 running) of
+    /// move on the ground.
     pub fn hit_check(&mut self, me: usize) -> i32 {
-        let mut res = 0;
-        let mv = self.sp(me).move_pos;
-        let pos = self.scene.chars[me].pos;
-        let land = |w: &mut dyn FellowWorld, mut v: V4| {
-            v[2] = w.land(v, LAND_MASK);
-            v
+        let c = &self.scene.chars[me];
+        let s = self.sp(me);
+        let mover = Mover {
+            who: me,
+            pos: c.pos,
+            width: c.base().width,
+            now_speed: s.now_speed,
+            run: s.run_flag,
+            away: s.act_num == act::AWAY,
+            dead: c.cond[cond::DEAD],
+            manual: self.manual(me),
         };
-        let mut hp1 = mv;
-        for k in 0..3 {
-            hp1[k] = add(hp1[k], pos[k]);
-        }
-        hp1[3] = ONE;
-        hp1 = land(self.world, hp1);
-        let width = self.scene.chars[me].base().width;
+        let (mut hit, mut mv) = (s.body_hit, s.move_pos);
+        mover.stand(&mut *self.world, &mut hit, mv);
+        let res = if self.far(me) { 0 } else { mover.clear(&mut *self.world, self.t.volume, &mut hit, &mut mv) };
         let s = self.spc(me);
-        s.body_hit.pos = hp1;
-        s.body_hit.radius = add(width, s.now_speed);
-        let c = &self.scene.chars[me];
-        if c.ty() & 1 == 0 && self.game.area == 1 && !self.world.event_area() {
-            let mut d = self.scene.chars[me].pos_p;
-            d[2] = 0;
-            d[3] = ONE;
-            if !le(crate::geom::length_on(self.t.volume, d), F_7000) {
-                return 0;
-            }
-        }
-        let c = &self.scene.chars[me];
-        if self.sp(me).act_num == act::AWAY || c.cond[cond::DEAD] == 4 {
-            let mut hit = self.sp(me).body_hit;
-            self.world.hit_switch(me, &mut hit, false);
-            self.spc(me).body_hit = hit;
-        }
-        let manual = self.manual(me);
-        let saved = self.sp(me).body_hit.mask;
-        if manual {
-            self.spc(me).body_hit.mask = 0xffff_fff8;
-        }
-        let height = self.sp(me).body_hit.height;
-        let raised = |mut v: V4| {
-            v[2] = add(v[2], height);
-            v
-        };
-        let mut hit = self.sp(me).body_hit;
-        if self.world.collide(me, &mut hit) != 0 {
-            if self.world.hit_char_type() & 2 != 0 {
-                res |= 1;
-            }
-            hp1 = crate::geom::vadd(mv, hit.offset);
-            for k in 0..3 {
-                hp1[k] = add(hp1[k], pos[k]);
-            }
-            hp1[3] = ONE;
-            hp1 = land(self.world, hp1);
-            hit.pos = hp1;
-            if self.world.collide(me, &mut hit) != 0 {
-                if self.world.hit_char_type() & 2 != 0 {
-                    res |= 1;
-                }
-                let mut hp2 = crate::geom::vadd(hp1, hit.offset);
-                hp2 = land(self.world, hp2);
-                hp2[3] = ONE;
-                hp1 = crate::geom::vscale(crate::geom::vadd(hp1, hp2), HALF);
-                hp1[3] = ONE;
-                hp1 = land(self.world, hp1);
-            }
-            self.spc(me).body_hit = hit;
-            let mut m = if !clear(self.world.line(raised(pos), raised(hp1), WALL_MASK, 1)) {
-                crate::geom::VF0
-            } else {
-                crate::geom::vsub(hp1, pos)
-            };
-            let mut b = raised(crate::geom::vadd(pos, m));
-            b[3] = ONE;
-            if !clear(self.world.line(raised(pos), b, WALL_MASK, 1)) {
-                m = crate::geom::VF0;
-            }
-            self.spc(me).move_pos = m;
-            let spd = if self.sp(me).run_flag { F_8 } else { ONE };
-            let n = neg(spd);
-            if lt(m[0], spd) && !le(m[0], n) && lt(m[1], spd) && !le(m[1], n) {
-                res |= 2;
-            }
-        } else {
-            self.spc(me).body_hit = hit;
-            if !clear(self.world.line(raised(pos), raised(hp1), WALL_MASK, 1)) {
-                self.spc(me).move_pos = crate::geom::VF0;
-            }
-        }
-        if manual {
-            self.spc(me).body_hit.mask = saved;
-        }
+        s.body_hit = hit;
+        s.move_pos = mv;
         res
+    }
+
+    /// Whether the member is too far from Kite for its move to be checked:
+    /// over 7000 in a field that is no event area. Japan's Vol. 1 measures
+    /// between the two bodies in every scene, and takes a Kite who is on
+    /// no command list for far.
+    fn far(&mut self, me: usize) -> bool {
+        let volume = self.t.volume;
+        let c = &self.scene.chars[me];
+        let (kite, pos, width) = (c.ty() & 1 != 0, c.pos_p, c.base().width);
+        if kite {
+            return false;
+        }
+        let flat = |[x, y, ..]: V4| crate::geom::length_on(volume, [x, y, 0, ONE]);
+        let d = if volume.first() {
+            let leader = self.party.members[0].filter(|&k| self.scene.listed(k));
+            leader.map_or(K_100000, |k| {
+                let k = &self.scene.chars[k];
+                sub(flat(crate::geom::vsub(k.pos_p, pos)), add(k.base().width, width))
+            })
+        } else if self.game.area == 1 && !self.world.event_area() {
+            flat(pos)
+        } else {
+            return false;
+        };
+        !le(d, FAR)
     }
 
     /// `ccFellow::CheckNote(note)` (gcmn 0x0041e1e0), through
@@ -951,8 +920,14 @@ impl Frame<'_> {
         }
     }
 
+    /// Japan's Vol. 1.
+    fn first(&self) -> bool {
+        self.t.volume.first()
+    }
+
     /// `ccFellow::Action()` (gcmn 0x0041c670): the act state machine (see
-    /// the module doc).
+    /// the module doc). Japan's Vol. 1 (gcmn 0x003fccf0) plays its run and
+    /// walk clips slower, at the step's own rate and at the clip's.
     pub fn action(&mut self, me: usize) {
         self.skill_state(me);
         let c = &self.scene.chars[me];
@@ -983,6 +958,8 @@ impl Frame<'_> {
         let s = self.sp(me);
         let sv = self.scene.chars[me].cond.speed_value;
         let step = match a {
+            act::RUN if self.first() => fptoui(mul(F_256, mul(s.speed_rate, sv))) as u16,
+            act::WALK if self.first() => 256,
             act::RUN => fptoui(mul(F_256, mul(mul(F_1_375, s.speed_rate), sv))) as u16,
             act::WALK => fptoui(mul(F_256, mul(s.speed_rate, sv))) as u16,
             _ => 256,
@@ -1004,7 +981,9 @@ impl Frame<'_> {
     }
 
     /// Action's first part: the normal attack against what it should not
-    /// hit, a requested skill started, the combo run, a skill's end.
+    /// hit, a requested skill started, the combo run, a skill's end. Japan's
+    /// Vol. 1 starts a skill whatever has become of its target, and tells
+    /// the party of a swing's damage alone.
     fn skill_state(&mut self, me: usize) {
         let c = &self.scene.chars[me];
         if c.skill_id == 1
@@ -1027,7 +1006,7 @@ impl Frame<'_> {
         let st = self.scene.chars[me].skill_status;
         if st & 1 != 0 {
             let sid = self.scene.chars[me].skill_id;
-            if sid != 180 && !self.target_up(me) {
+            if sid != 180 && !self.first() && !self.target_up(me) {
                 self.cancel(me);
                 self.scene.chars[me].spc_char.attack = 0;
                 return;
@@ -1072,7 +1051,7 @@ impl Frame<'_> {
             self.out.push(Out::SkillStart { sid: c.skill_id, flag });
             self.out.push(Out::ArmsEffectColor(c.skill_id));
             self.out.push(Out::StartArmsEffect(c.skill_id));
-            if self.manual(me) {
+            if self.manual(me) || self.first() {
                 return;
             }
             let cc = &self.scene.chars[me].cond;
@@ -1106,7 +1085,7 @@ impl Frame<'_> {
                         self.face_target(me);
                         self.spc(me).move_flag = false;
                         self.announce(me, 1);
-                    } else if a < 7 {
+                    } else if a < 7 && !self.first() {
                         self.scene.chars[me].spc_char.attack = 3;
                     }
                 }
@@ -1142,10 +1121,11 @@ impl Frame<'_> {
         c.spc_char.attack = 0;
     }
 
-    /// A combo's next swing needs the target up and in reach; otherwise
-    /// the attack is called off (`attack` 0).
+    /// A combo's next swing needs the target up (there, for Japan's Vol. 1)
+    /// and in reach; otherwise the attack is called off (`attack` 0).
     fn combo_reach(&mut self, me: usize) -> bool {
-        if !self.target_up(me) || !self.in_arms(me) {
+        let there = self.sp(me).target_char.is_some_and(|t| self.scene.listed(t));
+        if !(there && self.first() || self.target_up(me)) || !self.in_arms(me) {
             self.cancel(me);
             self.scene.chars[me].spc_char.attack = 0;
             return false;
@@ -1166,7 +1146,8 @@ impl Frame<'_> {
     /// The idle fidget: free and standing out of battle, every 451 frames
     /// or so (`reactCnt` restarts at `rand() % 60`) act 0 turns to 1 and 2
     /// to 3, and a member of the party away from the Root Town not a
-    /// ghost queues 0x10015 to itself in 0, 11 or 22 frames.
+    /// ghost queues 0x10015 to itself in 0, 11 or 22 frames. In Japan's
+    /// Vol. 1 it speaks its idle line there and then, from act 2 alone.
     fn fidget(&mut self, me: usize) {
         let c = &self.scene.chars[me];
         let idle = !self.manual(me)
@@ -1193,6 +1174,12 @@ impl Frame<'_> {
             _ => return,
         };
         self.spc(me).act_num = a;
+        if self.first() {
+            if a == act::EASE_FIDGET && self.has_ai(me) && self.game.area != 0 {
+                self.ctx().chat(me, Chat::Neutral);
+            }
+            return;
+        }
         if self.has_ai(me) && self.game.area != 0 && self.game.in_battle != 1 && !self.sp(me).ghost {
             let id = self.crew.sys_msg_id(me) as u16;
             self.crew.sys.delete_delay(0x10015, id, id);
@@ -1242,7 +1229,7 @@ impl Frame<'_> {
                 if !self.manual(me) {
                     entry_cmnd(self.scene, me);
                 }
-                if self.scene.chars[me].cond[cond::DEAD] == 0 {
+                if self.first() || self.scene.chars[me].cond[cond::DEAD] == 0 {
                     let mut hit = self.sp(me).body_hit;
                     self.world.hit_switch(me, &mut hit, true);
                     self.spc(me).body_hit = hit;
@@ -1259,7 +1246,8 @@ impl Frame<'_> {
     /// Going down and up: lying (act 10) at `dead` 3 or 4 fades out over 50
     /// frames into a ghost (`dead` 4, act 2; the whole party down hides it,
     /// `dispSW` 0); a ghost standing fades in to half over 30 frames;
-    /// `dead` 5 gets up over 78 frames (`dead` 0).
+    /// `dead` 5 gets up over 78 frames (`dead` 0). The arms' effect is
+    /// cleared at both ends, but not in Japan's Vol. 1.
     fn fade(&mut self, me: usize) {
         let dead = self.scene.chars[me].cond[cond::DEAD];
         if dead == 3 || dead == 4 {
@@ -1278,7 +1266,7 @@ impl Frame<'_> {
                         c.spc_char.flags &= !spc_flag::RESTRAINT;
                         c.spc_char.cnt = 0;
                         self.spc(me).ghost = true;
-                        self.out.push(Out::ClearArmsEffect);
+                        self.clear_arms();
                         HALF
                     };
                     self.scene.chars[me].spc_char.cloak = f;
@@ -1320,10 +1308,16 @@ impl Frame<'_> {
                 c.spc_char.cnt = 0;
                 c.cond[cond::DEAD] = 0;
                 self.spc(me).ghost = false;
-                self.out.push(Out::ClearArmsEffect);
+                self.clear_arms();
                 ONE
             };
             self.scene.chars[me].spc_char.cloak = f;
+        }
+    }
+
+    fn clear_arms(&mut self) {
+        if !self.first() {
+            self.out.push(Out::ClearArmsEffect);
         }
     }
 
@@ -1359,10 +1353,11 @@ impl Frame<'_> {
 
     /// The transfer acts' fades: out (12: the effect and off the collision
     /// at frame 1, faded by frame 41, done at 141), in (13: the effect at
-    /// frame 30, or 0 for a warp; faded in over 50-70, 20-40 for a warp).
+    /// frame 30, or 0 for a warp; faded in over 50-70, 20-40 for a warp). A
+    /// ghost fades from and to half, in Japan's Vol. 1 as the living do.
     fn transfer(&mut self, me: usize) {
         let a = self.sp(me).act_num;
-        let ghost = self.sp(me).ghost;
+        let ghost = self.sp(me).ghost && !self.first();
         let n = self.sp(me).act_cnt;
         if a == act::TRANSFER_IN {
             let warp = self.field.warp_flag;
@@ -1387,9 +1382,12 @@ impl Frame<'_> {
             let mut f = 0;
             if n == 1 {
                 self.out.push(Out::Transfer);
-                let mut hit = self.sp(me).body_hit;
-                self.world.hit_switch(me, &mut hit, false);
-                self.spc(me).body_hit = hit;
+                // Japan's Vol. 1 leaves the body to the next HitCheck.
+                if !self.first() {
+                    let mut hit = self.sp(me).body_hit;
+                    self.world.hit_switch(me, &mut hit, false);
+                    self.spc(me).body_hit = hit;
+                }
             } else if n >= 141 {
                 self.scene.chars[me].anm_flag = 1;
             } else if n >= 22 {
@@ -1408,11 +1406,6 @@ impl Frame<'_> {
             };
         }
     }
-}
-
-/// `c.eq.s` against -1.0: nothing in the way.
-fn clear(r: F) -> bool {
-    crate::geom::eq(crate::geom::MINUS_ONE, r)
 }
 
 #[cfg(test)]

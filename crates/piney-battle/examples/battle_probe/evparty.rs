@@ -189,7 +189,7 @@ fn read_world(t: &mut Toks) -> Result<W, Error> {
     roster.party = Party { members, ids, num: t.arg::<i32>()? };
     let n = t.arg::<usize>()?;
     let mut scene = Scene::default();
-    let mut crew = Crew::default();
+    let mut crew = Crew::of(crate::probe_volume());
     let mut foes = Vec::new();
     for i in 0..n {
         let base = Base { ty: t.arg::<i32>()?, id: t.arg::<i16>()?, ..Base::default() };
@@ -229,7 +229,7 @@ fn read_world(t: &mut Toks) -> Result<W, Error> {
         }
         foes.push(e);
         if has_ai {
-            let mut a = Ai::new(i, 0, 0, 150, &mut Rand(1));
+            let mut a = Ai::new(crate::probe_volume(), i, 0, 0, 150, &mut Rand(1));
             a.set_flags(t.arg::<u32>()?);
             a.remote_cmd = t.arg::<i16>()?;
             a.g_deg = t.arg::<u16>()?;
@@ -367,6 +367,7 @@ fn one(op: Op, mut w: W) -> String {
             town_marker: &town,
             npc_pos: &npc_pos,
             out: &mut outs,
+            volume: crate::probe_volume(),
         };
         // The task's start (ccStartThread(ccThEvHold, 33, 2048)) and stop
         // (ccDeleteThread) are the runtime's; recorded as the harness

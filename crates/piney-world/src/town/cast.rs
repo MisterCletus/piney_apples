@@ -341,7 +341,7 @@ impl TownCast {
         param: i16,
     ) -> bool {
         let row = usize::try_from(code).ok().and_then(|r| npc::NpcRow::of(world.volume, r).ok());
-        let Some(class) = row.and_then(|row| row.event_class(ty)) else { return false };
+        let Some(class) = row.and_then(|row| row.event_class(ty, world.volume)) else { return false };
         let search = world.volume.later() && ty == 3 && param == -1;
         let e = EventEntry { class, code, marker, search };
         if !self.placed {
@@ -358,7 +358,7 @@ impl TownCast {
     /// through `setDog` and `ccPGuso::ccPGuso` onto the list (the record of
     /// a grown one with a kind free starts over in the save).
     fn place_grunties(&mut self, world: &mut crate::world::World, no: i32) -> piney_data::Result<()> {
-        let last = if world.volume == piney_data::volume::Volume::Inf { 3 } else { 4 };
+        let last = if world.volume.later() { 4 } else { 3 };
         if !(1..=last).contains(&no) {
             return Ok(());
         }

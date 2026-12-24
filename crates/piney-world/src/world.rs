@@ -30,7 +30,7 @@ use crate::carry::Carry;
 use crate::chara::body::{Body, BodyLook, TRALL};
 use crate::chara::kite::Kite as KiteModel;
 use crate::combat::cast::load_looks;
-use crate::combat::{self, BattleData, Combat, KiteBody, Look, MemberSpawn, OutsideCx, Show};
+use crate::combat::{self, Arrival, BattleData, Combat, KiteBody, Look, MemberSpawn, OutsideCx, Show};
 use crate::dungeon::DungeonArea;
 use crate::ee::{self, F, ONE, V4};
 use crate::event::talk;
@@ -133,13 +133,16 @@ pub enum Request {
 /// What the HUD projects of a battle character ([`World::hud_geometry`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct HudGeometry {
-    /// `ccCalcTagPosChar(c, p, (0, 0, 0.45 height), 0)`: the target
-    /// cursor's point, when it passes.
+    /// `ccCalcTagPosChar(c, p, (0, 0, z), 0)`: the target cursor's point,
+    /// when it passes ([`World::cursor_height`] of the height up).
     pub tag: Option<(i32, i32)>,
-    /// `ccCalcTagPosChar(c, p, (0, 0, 160), 1)`'s answer and
-    /// `ccCalcTagPos(pos, p, (0, 0, 0.9 height))`'s point: the life bar.
+    /// The life bar ([`crate::chara::char::life_bar_pos`]): 1 on screen, 2
+    /// off it, 0 behind the camera; and its point.
     pub bar_res: i32,
     pub bar: (i32, i32),
+    /// Japan's Vol. 1: the points 120 and 200 up on the screen, the protect
+    /// break's mark's and `SetProtect`'s.
+    pub marks: [Option<(i32, i32)>; 2],
     /// The off-screen arrow: `(256 - 384 sin d, 256 - 384 cos d)`, `d` the
     /// heading from Kite less the camera's.
     pub arrow: (i32, i32),
@@ -181,11 +184,11 @@ pub struct World {
     /// starts: `entry_mc`, `entry`, and the event positions.
     pub(crate) event_entries: (Vec<[i16; 4]>, Vec<[i16; 4]>, Vec<piney_battle::enemy::entry::EvPos>),
     /// `compulsionGameOver` (main 0x00378c74): a game over forced from
-    /// outside the battle. Nothing the port runs sets it yet.
+    /// outside the battle (a Data Drain gone wrong, a key item lost).
     pub compulsion_game_over: bool,
-    /// `ccThGameCtrl` left its loop for the game over this frame (taken by
-    /// the runtime, which runs `ccThGameOver`).
-    pub(crate) game_over_signal: bool,
+    /// `ccThGameCtrl`'s step of the game over this frame (taken by the
+    /// runtime, which runs `ccThGameOver`).
+    pub(crate) game_over_step: Option<talk::OverStep>,
     /// `ccMenuCtrl::CheckMenuType()` as the field's menus showed it.
     pub(crate) menu_type: i32,
     /// `scFadeDef`'s elements as the frame starts ([`World::set_fades`]).
@@ -208,6 +211,8 @@ pub struct World {
     /// turn it off, `menu_clear`, the spring's release and
     /// `condition_fx_on` on again.
     pub(crate) condition_fx: bool,
+    /// `eventMng.status`: an event's instruction list is running.
+    event_running: bool,
     /// `ccThGameCtrl` set `ccMenu.plAttack` (the action button's attack)
     /// since the menus last looked.
     pub(crate) pl_attack_set: bool,
@@ -355,7 +360,7 @@ impl World {
             combat,
             event_entries: Default::default(),
             compulsion_game_over: false,
-            game_over_signal: false,
+            game_over_step: None,
             menu_type: -1,
             fades: Default::default(),
             count: 0,
@@ -363,6 +368,7 @@ impl World {
             fx: Box::new(combat::NoFx),
             ambient_calls: Vec::new(),
             condition_fx: true,
+            event_running: false,
             pl_attack_set: false,
             event_targets: Vec::new(),
             char_names,
@@ -625,7 +631,7 @@ impl World {
             combat,
             event_entries: Default::default(),
             compulsion_game_over: false,
-            game_over_signal: false,
+            game_over_step: None,
             menu_type: -1,
             fades: Default::default(),
             count: 0,
@@ -633,6 +639,7 @@ impl World {
             fx: Box::new(combat::NoFx),
             ambient_calls: Vec::new(),
             condition_fx: true,
+            event_running: false,
             pl_attack_set: false,
             event_targets: Vec::new(),
             char_names,
@@ -747,7 +754,7 @@ impl World {
         use crate::combat::gate_out;
         let s = &self.carry.scene;
         let no_field = self.carry.world_man.no_field();
-        let chat = gate_out::arrival_chat(s.area, s.area_prev, no_field, s.dungeon, self.carry.gt_hack);
+        let chat = gate_out::arrival_chat(self.volume, s.area, s.area_prev, no_field, s.dungeon, self.carry.gt_hack);
         let id =
             gate_out::hack_out_id(self.volume, s.area, s.area_prev, no_field, s.dungeon, s.field, self.carry.gt_hack)
                 .unwrap_or(-1);
@@ -760,8 +767,8 @@ impl World {
             a.file = SceneFile::read(&self.archive, &format!("x{name}")).ok();
             hacked = true;
         }
-        let member_transfer = combat::Entrance::member_transfer(s.area, s.area_prev, no_field, s.dungeon, false);
-        combat::Entrance { chat, hacked, member_transfer }
+        let arrival = Arrival::of(s, no_field, self.carry.world_man.warp_flag);
+        combat::Entrance { chat, hacked, arrival }
     }
 
     /// `rebootSpcManager` (`ccSPC::Reboot`, gcmn 0x005a00d0) at the end of the
@@ -784,25 +791,10 @@ impl World {
         };
         let (_slot0, r0) = boot(&self.carry.gcmn.spcs, 0)
             .unwrap_or((0, crate::chara::party::Registry { id: 0, party_flag: 1, boot_param: 0 }));
-        // ccPlayer::ccPlayer (gcmn 0x00597d84): a lake area's first dungeon
-        // (field type 4, which has no field) is its field, so Kite arrives
-        // there from a town as on a field (act 13, the gate-in).
-        let lake_entry =
-            self.carry.scene.area == kind::DUNGEON && self.carry.world_man.no_field() && self.carry.scene.dungeon == 0;
-        let arriving = if lake_entry {
-            self.carry.scene.area_prev == kind::TOWN
-        } else {
-            !(self.carry.scene.area_prev == kind::DUNGEON
-                || self.carry.scene.area == kind::DUNGEON
-                || (self.carry.scene.area == kind::FIELD && self.carry.scene.area_prev == kind::FIELD))
-        };
         let area = self.carry.scene.area;
         self.combat.entrance = self.entrance();
-        // ccRestoreSpcCondition's test, for the constructors below.
-        let es39 = self.carry.state.save.u8(offset::EVENT_STATUS + 39) as i8;
-        self.combat.restore =
-            crate::chara::party::restores_condition(area, self.carry.scene.area_prev, self.carry.scene.field, es39)
-                .then_some(self.carry.gcmn.spcs.store);
+        // For the constructors below.
+        self.combat.restore = self.restores_conditions().then_some(self.carry.gcmn.spcs.store);
         let body = piney_data::keyed::Shared::new(self.kite.body.clone());
         let bracelet = self.carry.state.save.u8(offset::PLCOL) != 0;
         let swaps = self.kite.swaps(bracelet);
@@ -818,7 +810,12 @@ impl World {
             party_strategy: self.carry.spc.party_strategy,
             area,
         };
-        self.combat.add_kite(&mut self.carry.state.main.gens, save, &spawn, arriving, KiteBody { body, swaps }, hits);
+        self.combat.add_kite(&mut self.carry.state.main.gens, save, &spawn, KiteBody { body, swaps }, hits);
+        // ccPlayer::ccPlayer turns the camera behind him after a warp
+        // (0x00597f58), but not on Japan's first disc.
+        if self.combat.entrance.arrival == Arrival::Warp && !self.volume.first() {
+            self.camera.soft_reset(rot);
+        }
         for (slot, &id) in self.carry.gcmn.spcs.member_id.clone().iter().enumerate().skip(1) {
             if id <= 0 {
                 continue;
@@ -1123,9 +1120,9 @@ impl World {
         self.carry.scene
     }
 
-    /// Whether `ccThGameCtrl` signalled the game over this frame.
-    pub fn take_game_over(&mut self) -> bool {
-        std::mem::take(&mut self.game_over_signal)
+    /// `ccThGameCtrl`'s step of the game over this frame.
+    pub fn take_game_over(&mut self) -> Option<talk::OverStep> {
+        self.game_over_step.take()
     }
 
     /// `ccRand` and newlib's `rand`, for tasks the runtime runs itself.
@@ -1641,6 +1638,30 @@ impl World {
         self.targeting.map_test
     }
 
+    /// The map modes a scene starts with: the save's, on Japan's Vol. 1
+    /// `WORLD_MAN`'s own.
+    pub fn map_modes(&self) -> crate::map::MapModes {
+        if self.volume.first() {
+            self.carry.world_man.map_modes
+        } else {
+            crate::map::MapModes::from_save(&self.carry.state)
+        }
+    }
+
+    /// `ccThGameCtrl`'s map button ([`crate::map::button`]), the stepped
+    /// mode kept where the next scene finds it ([`World::map_modes`]).
+    pub fn map_button(&mut self, modes: &mut crate::map::MapModes, push: u32) {
+        let area = self.carry.scene.area;
+        if !crate::map::button(self.volume, &mut self.carry.state, modes, area, push) {
+            return;
+        }
+        if self.volume.first() {
+            self.carry.world_man.map_modes = *modes;
+        } else {
+            modes.store(area, &mut self.carry.state);
+        }
+    }
+
     /// `ccThGameCtrl` (33, gcmn 0x00517800), one task for every area: the
     /// command target over the command lists (the party, the enemies, the
     /// objects, then the cast's own: `ccSortCmnd`, `ccSelectTarget`) and
@@ -1750,6 +1771,7 @@ impl World {
             camera: &mut self.camera,
             area: self.carry.scene.area,
             kite: k,
+            volume: self.volume,
         };
         let out = self.targeting.frame(&leader, &mut cands, &input, &battle, &mut game, &mut host);
         self.combat.battle = game;
@@ -1792,12 +1814,12 @@ impl World {
                     _ => talk::TalkRequest::Menu { menu: a.menu, who: a.who },
                 });
             }
-            // The game over (field-walk.md): the task's first step here,
-            // the rest the runtime's (piney-game's event/gameover.rs).
-            Some(talk::Ctrl::GameOver) => {
+            // The game over (field-walk.md): the party and the enemies
+            // here, the rest the runtime's (piney-game's mode/gameover.rs).
+            Some(talk::Ctrl::GameOver(step)) => {
                 self.compulsion_game_over = true;
-                self.game_over_signal = true;
-                self.set_pause(true);
+                self.game_over_step = Some(step);
+                self.game_over_party(step);
             }
         }
         self.pl_attack_set |= out.pl_attack && !m.pl_attack;
@@ -1832,6 +1854,12 @@ impl World {
     /// ([`talk::TalkRequest::Event`]) rather than a menu.
     pub fn set_event_targets(&mut self, targets: &[(i16, i16)]) {
         self.event_targets = targets.iter().copied().filter(|(t, _)| *t >= 0).collect();
+    }
+
+    /// `eventMng.status`: whether an event's instruction list is running,
+    /// which hides the condition tints on Japan's Vol. 1.
+    pub fn set_event_running(&mut self, on: bool) {
+        self.event_running = on;
     }
 
     /// The command target (`cmndTarget`) as a scene index.
@@ -1940,7 +1968,7 @@ impl World {
         let c = &self.combat;
         let row = c.foes.get(target)?.as_ref()?.ent.id;
         let look = c.cast.looks.enemy(row)?.clone();
-        Some(crate::chara::foe::DrainEnemy::new(look))
+        Some(crate::chara::foe::DrainEnemy::new(look, self.volume))
     }
 
     /// `StreamMenu`'s `ccThStrParty`: the party members in the slots
@@ -1978,7 +2006,8 @@ impl World {
     pub fn use_item(&mut self, target: usize, code: i32, arg: i32) -> Vec<piney_battle::rules::item::Step> {
         let Some(k) = self.combat.kite else { return Vec::new() };
         let parody = self.carry.state.save.u8(0x842b) != 0;
-        self.combat.use_item(&mut self.carry.state.main.gens, k, target, code, parody, arg)
+        let grunties = self.pg_adult();
+        self.combat.use_item(&mut self.carry.state.main.gens, (k, target), (code, arg), parody, grunties)
     }
 
     /// The members' item uses since the last call (their AI's
@@ -2051,9 +2080,7 @@ impl World {
                 }
             }
             Step::VoicesOff => self.voices_off = true,
-            // The port's arrivals never take the warp's shorter fade
-            // (`ActInput::warp`), so the flag is 0 already.
-            Step::WarpFlagOff => {}
+            Step::WarpFlagOff => self.carry.world_man.warp_flag = false,
             _ => return false,
         }
         true
@@ -2172,12 +2199,14 @@ impl World {
         let pos = piney_battle::party::kite::fw2lw(&bounds, player, c.pos);
         let h = c.base().height;
         let ws = &self.camera.world_screen;
-        let tag = crate::chara::char::calc_tag_pos(ws, pos, [0, 0, ee::mul(h, 0x3ee6_6666), 0], 0)
-            .filter(|t| t.2 != 0)
-            .map(|t| (t.0, t.1));
-        let bar_res = crate::chara::char::calc_tag_pos(ws, pos, [0, 0, 0x4320_0000, 0], 1).map_or(0, |t| t.2);
-        let bar = crate::chara::char::calc_tag_pos(ws, pos, [0, 0, ee::mul(h, 0x3f66_6666), 0], 1)
-            .map_or((0, 0), |t| (t.0, t.1));
+        let first = self.volume.first();
+        let on_screen = |z: F| {
+            let t = crate::chara::char::calc_tag_pos(ws, pos, [0, 0, z, 0], 0)?;
+            (t.2 != 0).then_some((t.0, t.1))
+        };
+        let tag = on_screen(ee::mul(h, self.cursor_height()));
+        let (bar_res, bar) = crate::chara::char::life_bar_pos(ws, pos, h, first);
+        let marks = if first { [0x42f0_0000, 0x4348_0000].map(on_screen) } else { [None; 2] };
         let d = piney_battle::geom::get_dirc(player, c.pos);
         let r = ee::sub(d, self.camera.list.active().rot[2]);
         let arrow = (
@@ -2193,7 +2222,18 @@ impl World {
         let in_view = dd > 0 && i32::from(dd) < 2 * 0x1400;
         let me = self.combat.char_id(who);
         let dist = self.targeting.sorted.iter().find(|t| t.0 == me).map_or(0, |t| t.1);
-        Some(HudGeometry { tag, bar_res, bar, arrow, in_view, dist })
+        Some(HudGeometry { tag, bar_res, bar, marks, arrow, in_view, dist })
+    }
+
+    /// How far up its height the target cursor points at a character: 0.45,
+    /// half on Japan's Vol. 1.
+    pub fn cursor_height(&self) -> F {
+        if self.volume.first() { 0x3f00_0000 } else { 0x3ee6_6666 }
+    }
+
+    /// `checkCameraType()` 1: the eye view.
+    pub fn eye_view(&self) -> bool {
+        self.camera.list.kind() == crate::camera::kind::EYE
     }
 
     /// The entry control's lists as the map reads them
@@ -2912,7 +2952,7 @@ impl World {
             let mut npc = |hits: &mut crate::hit::Hits, cc: &mut piney_battle::rand::Genrand, e: [i16; 4], at| {
                 let Some(npcs) = npcs.as_deref_mut() else { return };
                 let row = usize::try_from(e[1]).ok().and_then(|r| crate::chara::npc::NpcRow::of(volume, r).ok());
-                let Some((row, class)) = row.and_then(|r| r.event_class(e[0]).map(|c| (r, c))) else { return };
+                let Some((row, class)) = row.and_then(|r| r.event_class(e[0], volume).map(|c| (r, c))) else { return };
                 let outside = || crate::town::pc::TownPcs::outside(volume, scene.area, scene.town);
                 let made = match class {
                     crate::chara::npc::EventClass::Pc => npcs.pcs_or(outside).map(|_| ()),
@@ -2995,6 +3035,14 @@ impl World {
     pub fn store_conditions(&mut self) {
         let c = &self.combat;
         self.carry.gcmn.spcs.store_conditions(c.members.iter().map(|&(id, who)| (id, &c.scene.chars[who])));
+    }
+
+    /// `ccRestoreSpcCondition`'s test in this scene
+    /// ([`crate::chara::party::restores_condition`]).
+    fn restores_conditions(&self) -> bool {
+        let scene = &self.carry.scene;
+        let es39 = self.carry.state.save.u8(offset::EVENT_STATUS + 39) as i8;
+        crate::chara::party::restores_condition(self.volume, scene.area, scene.area_prev, scene.field, es39)
     }
 
     /// Who stands here ([`cast::Cast`]; tests see its type through
@@ -3219,6 +3267,11 @@ impl World {
             cmnd_target: self.targeting.target.is_some(),
             count: self.count,
             effect_sw: self.condition_fx,
+            tint: if self.volume.revision() == piney_data::volume::Revision::InfJp {
+                !self.event_running
+            } else {
+                self.condition_fx
+            },
         }
     }
 
@@ -3266,8 +3319,7 @@ impl World {
                 // The spring (ccGimEtc row 20): its water on refLayer at
                 // the matrix it set, SetBlendType(4).
                 (Look::Gimmick(20), Some(m)) => {
-                    let mut t =
-                        draw::Target { layers: &mut ctx.layers, layer: crate::field::area::REF_LAYER, to_screen };
+                    let mut t = draw::Target { layers: &mut ctx.layers, layer: draw::REF_LAYER, to_screen };
                     let look = BodyLook::new(1.0, lights);
                     a.ch.body.draw(&mut t, &a.ch.play, piney_data::vu0::to_mat4(m), &look);
                 }
@@ -3361,7 +3413,7 @@ impl World {
         let lights = &self.area.core().lights;
         // A ccAnm of the boss's file (Kyvia's arm): every object its clip
         // poses, lit, in the blend or else the draw environment's fog.
-        let anm_draw = |ctx: &mut Ctx, layer, clip: &str, time, root, alpha, fog: Option<piney_render::Fog>| {
+        let anm_draw = |ctx: &mut Ctx, layer, clip: &str, time, root, alpha, fog: Option<piney_render::Fog>, blend| {
             let file = &run.look.body.file;
             let Some(mut p) = crate::chara::pose::Play::new(file, clip) else { return };
             (p.time, p.posed) = (time, time);
@@ -3373,17 +3425,18 @@ impl World {
             };
             let fm = &**file;
             let mut t = draw::Target { layers: &mut ctx.layers, layer, to_screen };
-            let a = AnimDraw { alpha, lights: Some(&lit), fog, ..AnimDraw::new(fm, &p, root) };
+            let a = AnimDraw { alpha, lights: Some(&lit), fog, blend, ..AnimDraw::new(fm, &p, root) };
             crate::town::anim_draw(&mut t, &a);
         };
         for a in &run.afterimages {
             // ccBossAfterImageEx::Draw's SetMatrix_PosRotZYXScale.
             let root = piney_data::vu0::to_mat4(&piney_data::vu0::pos_rot_zyx_scale(a.pos, a.dirc, a.scale));
-            let fog = a.blend().fog();
+            let fog = a.fog().fog();
+            let blend = Some(a.blend);
             let alpha = f32::from_bits(a.p.transparency);
             let body = match a.image {
                 combat::boss::Image::Anm => {
-                    anm_draw(ctx, draw::EFF_LAYER, &a.clip, a.time, root, alpha, fog);
+                    anm_draw(ctx, draw::EFF_LAYER, &a.clip, a.time, root, alpha, fog, blend);
                     continue;
                 }
                 combat::boss::Image::Look(k) => run.look.images.get(k),
@@ -3397,7 +3450,7 @@ impl World {
             }
             let fog = fog.map_or(draw::Fogging::None, draw::Fogging::Const);
             let mut t = draw::Target { layers: &mut ctx.layers, layer: draw::EFF_LAYER, to_screen };
-            body.draw(&mut t, &p, root, &BodyLook { fog, ..BodyLook::new(alpha, lights) });
+            body.draw(&mut t, &p, root, &BodyLook { fog, blend, ..BodyLook::new(alpha, lights) });
         }
         // The boss's pictures: the shard clumps it drew, the objects and
         // clips it asked ([`Out::Picture`]), its parts' clips drawn again.
@@ -3426,7 +3479,7 @@ impl World {
                     draw::model(&mut t, &d, &draw::ModelOpts { fog, blend, ..Default::default() });
                 }
                 Picture::Anm { eff: false, layer, clip, time, root, alpha, .. } => {
-                    anm_draw(ctx, *layer, clip, *time, *root, *alpha, None);
+                    anm_draw(ctx, *layer, clip, *time, *root, *alpha, None, None);
                 }
                 Picture::Anm { eff: true, layer, clip, time, root, alpha, blend } => {
                     let Some(mut p) = crate::chara::pose::Play::new(&run.look.eff, clip) else { continue };
@@ -3496,7 +3549,7 @@ impl World {
     /// each ray's four points through `sceVu0RotTransPers(world_screen)`, a
     /// gouraud strip (`cczGsPrimPoly`, PRIM 0x4c) blended `(Cs - Cd) As +
     /// Cd` (ALPHA 0x44), depth-tested GREATER with no depth write (TEST
-    /// 0x73001, ZMSK), on `refLayer` (priority 30). Its two `makePacket`
+    /// 0x73001, ZMSK), on [`World::prim_layer`]. Its two `makePacket`
     /// calls start the strip with the inner pair; the outer pair kicks the
     /// ray's two triangles only where `pair_continues` holds.
     fn draw_rays(&self, ctx: &mut Ctx) {
@@ -3504,7 +3557,6 @@ impl World {
         use piney_render::{
             AlphaFail, AlphaTest, Blend, Cmd, Compare, Depth, DrawState, Prim, PrimKind, Rgba, Scissor, Vertex, ZTest,
         };
-        const REF_LAYER: i16 = 30;
         if self.combat.rays.is_empty() {
             return;
         }
@@ -3539,12 +3591,19 @@ impl World {
                 group.push(Cmd::Prim(Prim { kind: PrimKind::Strip, gouraud: true, state: state.clone(), verts }));
             }
         }
-        ctx.layers.prepend(REF_LAYER, group);
+        ctx.layers.prepend(self.prim_layer(), group);
+    }
+
+    /// The layer prim.cpp and the weapon trails draw on: `refLayer` (6,
+    /// priority 30), on Japan's Vol. 1 `effLayer` (3).
+    fn prim_layer(&self) -> i16 {
+        if self.volume.first() { draw::EFF_LAYER } else { draw::REF_LAYER }
     }
 
     /// `ccEnemyWeapon::dispCell`'s packets, each weapon's sent by
-    /// `ccPrimPacket::sendPacket` (gcmn 0x00438820) on `refLayer` (blend `(Cs -
-    /// Cd) As + Cd`, depth GREATER, no depth write): the lines, then the strip
+    /// `ccPrimPacket::sendPacket` (gcmn 0x00438820) on
+    /// [`World::prim_layer`] (blend `(Cs - Cd) As + Cd`, depth GREATER, no
+    /// depth write): the lines, then the strip
     /// through every pair. `makePacket` (0x00438580) sets ADC on a pair that
     /// starts a run, has a point behind the eye, or lies far off the screen; such
     /// a vertex draws nothing. Under two pairs nothing is sent
@@ -3554,7 +3613,6 @@ impl World {
         use piney_render::{
             AlphaFail, AlphaTest, Blend, Cmd, Compare, Depth, DrawState, Prim, PrimKind, Rgba, Scissor, Vertex, ZTest,
         };
-        const REF_LAYER: i16 = 30;
         if self.combat.trails.is_empty() {
             return;
         }
@@ -3630,7 +3688,7 @@ impl World {
                 }
             }
         }
-        ctx.layers.prepend(REF_LAYER, group);
+        ctx.layers.prepend(self.prim_layer(), group);
     }
 
     // --- what the event scripts reach (the area's event host) ---------------
@@ -3739,6 +3797,23 @@ impl World {
         self.condition_fx = on;
     }
 
+    /// `clear_conditions` (INFJ main 0x001a896c): each built character's
+    /// conditions, buffs and debuffs cleared, with nothing stored first.
+    pub fn clear_conditions(&mut self) {
+        self.combat.menu_ban_conditions();
+        self.combat.store_records(&mut self.carry.state.save);
+    }
+
+    /// `restore_conditions` (INFJ main 0x001a9a68): what `menu_ban` or the
+    /// last scene stored given back to each, and the condition tints on.
+    pub fn restore_conditions(&mut self) {
+        if self.restores_conditions() {
+            self.combat.restore_conditions(&self.carry.gcmn.spcs.store);
+            self.combat.store_records(&mut self.carry.state.save);
+        }
+        self.condition_fx = true;
+    }
+
     /// `ccClearSpcCondition()` (gcmn 0x0056d300), which a boss's death calls:
     /// the condition effects off, then each character built put under manual
     /// control at remote command 0 (its revival of the fallen taken back),
@@ -3767,11 +3842,36 @@ impl World {
         self.combat.store_records(&mut self.carry.state.save);
     }
 
+    /// A step of `ccThGameCtrl`'s game over on the characters built
+    /// ([`talk::OverStep::holds`]): under manual control at remote command 0
+    /// and off the command lists; with the first hold, but on Japan's Vol. 1,
+    /// `ccClearConditionAllEnemy`.
+    fn game_over_party(&mut self, step: talk::OverStep) {
+        let volume = self.volume;
+        let members = self.combat.members.clone();
+        let annihilated = self.combat.annihilated();
+        self.with_party(|_, chars, hits| {
+            for &(id, _) in &members {
+                let Some(mut c) = chars.spc(id) else { continue };
+                let Some(manual) = step.holds(volume, *c.listed, *c.dead) else { continue };
+                if manual {
+                    c.manual_mode_ai(1, annihilated, hits);
+                    c.set_remote_cmd(0);
+                }
+                *c.listed = false;
+            }
+        });
+        if step == talk::OverStep::Hold {
+            self.combat.clear_condition_all_enemy();
+        }
+    }
+
     /// `menu_ban` (true) / `menu_clear` (false): the party's part.
     pub fn menu_ban_party(&mut self, on: bool) {
         self.condition_fx = !on;
-        if !on {
-            // MenuClr's menuClrWait 2: ccThGameCtrl waits two frames.
+        if !on && self.volume.revision() != piney_data::volume::Revision::InfJp {
+            // MenuClr's menuClrWait 2: ccThGameCtrl waits two frames (Japan's
+            // Vol. 1 has no such wait).
             self.targeting.menu_clear();
         }
         let area = self.carry.scene.area;
@@ -3793,9 +3893,7 @@ impl World {
         self.carry.spc_mode = spc_mode;
         if !on {
             // ccRestoreSpcCondition and ConditionAdjustment on each.
-            let es39 = self.carry.state.save.u8(offset::EVENT_STATUS + 39) as i8;
-            let restore =
-                crate::chara::party::restores_condition(area, self.carry.scene.area_prev, self.carry.scene.field, es39);
+            let restore = self.restores_conditions();
             let store = self.carry.gcmn.spcs.store;
             let info = self.task_info();
             let mut x = tasks(
@@ -3812,7 +3910,8 @@ impl World {
 
     /// `FountainMenu3`'s party hold (true, gcmn 0x00548d74:
     /// `ccStoreSpcCondition`, each member's `ClearCondition`, the members
-    /// held and the others unseen, `ccClearConditionAllEnemy`) and release
+    /// held and the others unseen, `ccClearConditionAllEnemy`, which
+    /// Japan's Vol. 1 does not call) and release
     /// (false, 0x005498bc: each member's condition back and adjusted, then
     /// the members free again) ([`crate::chara::party::fountain_party`]).
     pub fn fountain_party(&mut self, on: bool) {
@@ -3821,7 +3920,9 @@ impl World {
             self.store_conditions();
             self.combat.menu_ban_conditions();
             self.combat.store_records(&mut self.carry.state.save);
-            self.combat.clear_condition_all_enemy();
+            if !self.volume.first() {
+                self.combat.clear_condition_all_enemy();
+            }
         } else {
             let store = self.carry.gcmn.spcs.store;
             let info = self.task_info();
@@ -3884,7 +3985,8 @@ impl World {
         {
             return -1;
         }
-        self.with_party(|spcs, chars, _| spcs.party_add(pc, chars))
+        let volume = self.volume;
+        self.with_party(|spcs, chars, _| spcs.party_add(volume, pc, chars))
     }
 
     /// `pc_mode pc param` (case 65): a registered character's `bootParam`,
@@ -3924,6 +4026,7 @@ impl World {
     /// the body off the collision, off the command list unless manual.
     /// False when there is no such character here.
     pub fn transfer_out(&mut self, code: i32) -> bool {
+        self.combat.adjust_leaving(code);
         self.with_party(|_, chars, hits| match chars.spc(code) {
             Some(mut c) => {
                 c.transfer_out(hits);
@@ -4218,11 +4321,12 @@ struct CtrlHost<'a> {
     camera: &'a mut crate::camera::Camera,
     area: i32,
     kite: usize,
+    volume: piney_data::volume::Volume,
 }
 
 impl talk::Host for CtrlHost<'_> {
     fn check_operate(&mut self, n: i32) -> bool {
-        self.save.check_operate(n)
+        self.save.check_operate(self.volume, n)
     }
     fn skill_check(&mut self) -> i32 {
         let c = &self.combat;
@@ -4262,6 +4366,7 @@ struct TaskInfo {
     cmnd_target: bool,
     count: u32,
     effect_sw: bool,
+    tint: bool,
 }
 
 /// What a frame of the battle's tasks reads of the area: its collision,
@@ -4299,6 +4404,7 @@ fn tasks<'a>(
         map2d_info,
         path_map: false,
         effect_sw: i.effect_sw,
+        tint: i.tint,
         spcs: None,
         blur,
         spc,
@@ -4367,28 +4473,6 @@ fn omni_light(o: &piney_battle::gimmick::prim::OmniLight) -> piney_data::light::
     let far = piney_data::light::Falloff { start: o.far_start, end: o.far_end, end2: o.far_end2 };
     let colour = piney_data::light::colour_of(o.rgb, ONE);
     piney_data::light::Light { priority: 1, ..piney_data::light::Light::omni(o.matrix[3], colour, o.intensity, far) }
-}
-
-#[cfg(test)]
-mod symbol_light_tests {
-    use super::*;
-    use crate::chara::kite::light_matrix;
-    use crate::town::TownLights;
-
-    /// The symbol's light at 1.0: half its orange (doubled, as VU1 does)
-    /// on a model 500 below it, none 1000 or more away. It once reached
-    /// the whole field, flickering with `symMain`'s random intensity.
-    #[test]
-    fn a_symbol_lights_only_near_it() {
-        let at = |d: f32| {
-            let town = TownLights { lights: vec![symbol_light([0, 0, ee::k(d), ONE], ONE)], ..TownLights::default() };
-            light_matrix(&town, glam::Mat4::IDENTITY, false).colours[2]
-        };
-        let near = at(500.0);
-        assert!((near[0] - 1.0).abs() < 1e-5 && (near[1] - 127.0 / 255.0).abs() < 2e-7 && near[2] == 0.0, "{near:?}");
-        assert_eq!(at(1000.0), [0.0; 3]);
-        assert_eq!(at(2500.0), [0.0; 3]);
-    }
 }
 
 /// The boss's own layer (`OnMagicAtk`'s `new ccLayer`, `Init(1,
@@ -4711,5 +4795,27 @@ impl World {
     /// A party member's affect tint, when it is in the town.
     pub fn fellow_affect(&self, code: i32) -> Option<crate::chara::char::AffectColour> {
         self.combat.member_actor(code).map(|f| f.ch.affect)
+    }
+}
+
+#[cfg(test)]
+mod symbol_light_tests {
+    use super::*;
+    use crate::chara::kite::light_matrix;
+    use crate::town::TownLights;
+
+    /// The symbol's light at 1.0: half its orange (doubled, as VU1 does)
+    /// on a model 500 below it, none 1000 or more away. It once reached
+    /// the whole field, flickering with `symMain`'s random intensity.
+    #[test]
+    fn a_symbol_lights_only_near_it() {
+        let at = |d: f32| {
+            let town = TownLights { lights: vec![symbol_light([0, 0, ee::k(d), ONE], ONE)], ..TownLights::default() };
+            light_matrix(&town, glam::Mat4::IDENTITY, false).colours[2]
+        };
+        let near = at(500.0);
+        assert!((near[0] - 1.0).abs() < 1e-5 && (near[1] - 127.0 / 255.0).abs() < 2e-7 && near[2] == 0.0, "{near:?}");
+        assert_eq!(at(1000.0), [0.0; 3]);
+        assert_eq!(at(2500.0), [0.0; 3]);
     }
 }

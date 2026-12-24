@@ -15,10 +15,11 @@ use piney_desktop::eef::from_int;
 
 use crate::Request;
 use crate::ctrl::{Cont, Ctx, Flow, MenuCtrl, SE_OK};
-use crate::menus::system::{extract_menu, str_cat};
-use crate::spr::{font_type, make_num, set_clm};
+use crate::menus::system::extract_menu;
+use crate::spr::{font_type, make_num, slot_rows};
 use crate::talk::{self, MenuTail};
 use crate::window::{SelectBox, disp_square, set_type};
+use piney_desktop::draw::kanji::slots::{push_slot, slot_bytes, slots};
 
 /// gcmn's ":" and "999:59:59".
 pub const STR_COLON: &[u8] = b":";
@@ -38,18 +39,16 @@ pub struct Texts {
 }
 
 impl Texts {
-    /// The volume's: `recordMenuStr`'s 16-glyph rows, and `saveSysMsg`
+    /// The volume's: `recordMenuStr`'s slots, and `saveSysMsg`
     /// (`piney_data::tables::title`).
     pub fn of(volume: Volume) -> Texts {
         use crate::tables::piece;
         let record = piney_data::tables::fieldui::of(volume).record_str;
         Texts {
-            record_str: piney_desktop::event::dtmenu::slots(record),
+            record_str: slots(volume, record),
             colon: STR_COLON.to_vec(),
             max_time: STR_MAX_TIME.to_vec(),
-            messages: piney_data::tables::title::of(volume)
-                .save_sys_msg
-                .iter()
+            messages: piney_data::card_message::all(volume)
                 .map(|m| m.map(|l| [piece(l, 0), piece(l, 1), piece(l, 2), piece(l, 3)]))
                 .collect(),
         }
@@ -136,7 +135,7 @@ pub fn record_menu(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
                 m.menu_status = 1;
                 let l = &mut m.lists[i];
                 l.disp = 4;
-                l.x = 11;
+                l.x = slots_wide(x);
                 l.y = 2;
                 sys(m).slot_select_req();
                 m.cursor.init(true);
@@ -327,6 +326,11 @@ fn common(m: &mut MenuCtrl, x: &mut Ctx) {
     }
 }
 
+/// The card slots' window, in cells.
+fn slots_wide(x: &Ctx) -> i16 {
+    if x.texts.volume.first() { 9 } else { 11 }
+}
+
 /// `RecordMenuDisp`: the card slots (exceptionDisp 1) or the twelve files
 /// with each record's name, level and play time (2).
 pub fn record_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
@@ -335,7 +339,7 @@ pub fn record_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
     let a = m.alpha;
     let rs = x.texts.talk.record.record_str.clone();
     extract_menu(m, rs);
-    set_clm(&mut m.kanji, 16, 0, 0, 1);
+    slot_rows(&mut m.kanji);
     m.kanji.set_colour(7);
     m.kanji.set_alpha(a);
     let fr = x.frame_rate;
@@ -354,7 +358,7 @@ pub fn record_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
                         SelectBox {
                             x: 39.0,
                             y: from_int(s0 * 20 + 112),
-                            w: 11,
+                            w: i32::from(slots_wide(x)),
                             sn: i32::from(l.index),
                             alpha: a,
                             df: 3,
@@ -363,9 +367,12 @@ pub fn record_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
                     );
                 }
                 m.kanji.dx = 53.0;
-                m.kanji.dy = from_int(s0 * 20 + 112);
-                m.kanji.make_packet(4);
-                m.kanji.dx = 149.0;
+                // "Slot" and its number: one text on Japan's Vol. 1.
+                if !x.texts.volume.first() {
+                    m.kanji.dy = from_int(s0 * 20 + 112);
+                    m.kanji.make_packet(4);
+                    m.kanji.dx = 149.0;
+                }
                 m.kanji.dy = from_int(s0 * 20 + 112);
                 m.kanji.make_packet(s0);
             }
@@ -397,7 +404,7 @@ fn files(m: &mut MenuCtrl, x: &mut Ctx, l: &crate::tables::MenuList) {
         let s5 = s0 & 7;
         if s5 == 0 {
             buf.clear();
-            set_clm(&mut m.setting[s6], 16, 0, 0, 1);
+            slot_rows(&mut m.setting[s6]);
         }
         if i32::from(l.page) == s0 {
             m.cursor.disp(
@@ -441,7 +448,7 @@ fn files(m: &mut MenuCtrl, x: &mut Ctx, l: &crate::tables::MenuList) {
         }
         m.font.make_str(&t.colon);
         if rec[0] != 0 {
-            str_cat(&mut buf, &rec[4..], 16);
+            push_slot(x.texts.volume, &mut buf, &rec[4..]);
             m.setting[s6].dx = from_int(s1 + 95);
             m.setting[s6].dy = from_int(y);
             m.setting[s6].make_packet(s5);
@@ -480,7 +487,7 @@ fn files(m: &mut MenuCtrl, x: &mut Ctx, l: &crate::tables::MenuList) {
                 m.font.make_str(&t.max_time);
             }
         } else {
-            str_cat(&mut buf, t.record_str.get(32..).unwrap_or(&[]), 16);
+            push_slot(x.texts.volume, &mut buf, t.record_str.get(2 * slot_bytes(x.texts.volume)..).unwrap_or(&[]));
             m.setting[s6].dx = from_int(s1 + 95);
             m.setting[s6].dy = from_int(y);
             m.setting[s6].make_packet(s5);

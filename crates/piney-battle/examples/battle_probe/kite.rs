@@ -27,10 +27,13 @@ use piney_battle::world::{AnmSlot, CharHit, Note, World};
 use piney_data::iso::Iso;
 use piney_data::save::SaveData;
 
-use crate::party_ai::{ai_json, msg_json, opt, read_ai, read_msg, show};
+use crate::party_ai::{ai_json, msg_json, on_disc, opt, read_ai, read_msg, show};
 use piney_probe::{Arg, Command, Counted, Error};
 
 use crate::{Names, Rec, Record, Toks, list, read_char, read_env, state, v4};
+
+/// Where the harness poses the bone of his head (161, -91.5, 121.25).
+const HEAD: V4 = [0x4321_0000, 0xc2b7_0000, 0x42f2_8000, 0x3f80_0000];
 
 /// The disc's player tables, read once.
 fn kite_tables() -> &'static KiteTables {
@@ -174,6 +177,10 @@ impl Runtime for Script {
         };
         self.calls.push(line);
         ret
+    }
+
+    fn call_ctx(&mut self, call: Call, p: Parts<'_>) -> i32 {
+        on_disc(self, call, p)
     }
 
     fn w2p(&mut self, pos: [u32; 4]) -> [u32; 4] {
@@ -351,11 +358,15 @@ impl KiteWorld for Script {
         angle[2] = self.eye.pop_front().unwrap_or(0);
     }
 
-    fn camera_set_manual(&mut self, pos_view: V4) {
+    fn camera_set_manual(&mut self, pos_view: V4, _wiped: bool) {
         self.rec(format!("[\"cameraSetManual\",{}]", floats(&pos_view)));
     }
 
-    fn camera_set(&mut self) {
+    fn head(&mut self, _me: usize) -> Option<V4> {
+        Some(HEAD)
+    }
+
+    fn camera_set(&mut self, _pos: V4) {
         self.rec("[\"cameraSet\"]".into());
     }
 
@@ -431,7 +442,7 @@ fn spc_json(s: &Spc) -> String {
         u8::from(s.ghost),
         u8::from(s.stop_flag),
         s.stop_cnt,
-        s.walk_run_cnt
+        crate::walk_run_cnt(s)
     )
 }
 
@@ -457,7 +468,7 @@ pub(crate) struct Case {
 fn read_world(t: &mut Toks) -> Result<Case, Error> {
     let n = t.arg::<usize>()?;
     let mut scene = Scene::default();
-    let mut crew = Crew::default();
+    let mut crew = Crew::of(crate::probe_volume());
     for i in 0..n {
         let mut c = read_char(t)?;
         c.pos = t.arg()?;
@@ -780,7 +791,7 @@ impl Case {
         }
         v.extend([i64::from(s.speed), i64::from(s.speed_rate), i64::from(s.now_speed)]);
         v.extend(s.move_pos.iter().map(|&x| i64::from(x)));
-        v.extend([i64::from(s.cycle), i64::from(s.stop_cnt), i64::from(s.walk_run_cnt)]);
+        v.extend([i64::from(s.cycle), i64::from(s.stop_cnt), i64::from(crate::walk_run_cnt(&s))]);
         v.extend([
             i64::from(s.body_hit.sw),
             i64::from(s.hit_attribute),
@@ -860,7 +871,7 @@ impl Case {
             spc.join(","),
             items.join(","),
             list([
-                self.crew.select_attack_skill_result,
+                if crate::first() { 0 } else { self.crew.select_attack_skill_result },
                 self.crew.check_skill_other_flag,
                 self.crew.check_heal_skill_other_flag,
                 self.crew.ocarina_use_flag
@@ -1053,7 +1064,10 @@ pub(crate) fn handle(req: Req, tables: &mut Tables) -> String {
                 kite::result_of_conditions(&w.scene.chars[me], &mut w.p);
                 0
             }
-            Func::MenuCheck => i64::from(kite::menu_check(&w.party, &w.scene, me, args[0] as i32)),
+            Func::MenuCheck => i64::from({
+                let camera = w.script.camera_type();
+                kite::menu_check(tb.volume, &w.party, &w.scene, me, args[0] as i32, camera)
+            }),
             Func::CheckControlMode => i64::from(kite::check_control_mode(&w.crew, me)),
             Func::SetTargetDist => {
                 kite::set_target_dist(tb.volume, &mut w.scene, me, &mut w.p);
@@ -1066,7 +1080,7 @@ pub(crate) fn handle(req: Req, tables: &mut Tables) -> String {
                 0
             }
             Func::ReadSysMsg2 => {
-                let won = crate::probe_volume() != piney_data::volume::Volume::Inf && w.game.spc_battle_condition == 5;
+                let won = crate::probe_volume().later() && w.game.spc_battle_condition == 5;
                 kite::read_sys_msg2(&mut w.crew, me, won);
                 0
             }

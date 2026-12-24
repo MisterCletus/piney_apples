@@ -8,7 +8,8 @@
 use crate::Request;
 use crate::ctrl::{After, Cont, Ctx, Flow, MenuCtrl, SE_BUZZ, SE_OK, SE_OPEN};
 use crate::menus::gate::GateAfter;
-use crate::menus::system::{extract_menu, item_rows, str_cat};
+use crate::menus::system::{extract_menu, item_rows};
+use piney_desktop::draw::kanji::slots::push_slot;
 
 /// An event record the tutorials show: event 2's message `n`.
 pub fn record(x: &Ctx, event: u16, n: usize) -> Option<piney_event::ir::Message> {
@@ -40,7 +41,7 @@ pub fn change(m: &mut MenuCtrl, x: &mut Ctx, event: u16, n: usize) {
 pub fn personal_menu_t(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
     match m.proccess {
         0 => {
-            let rows = item_rows(m);
+            let rows = item_rows(m, x);
             extract_menu(m, rows);
             x.req.push(Request::TargetFix(true));
             x.change_target(None);
@@ -81,7 +82,7 @@ pub fn personal_menu_t(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
 pub fn party_menu_t(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
     match m.proccess {
         0 => {
-            let rows = item_rows(m);
+            let rows = item_rows(m, x);
             extract_menu(m, rows);
             m.reverse_head = 6;
             open(m, x, 2, 14);
@@ -173,10 +174,8 @@ pub fn party_in_menu_t(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
             m.reverse_head = 2;
             let d = x.texts.dialog_default.clone();
             extract_menu(m, d);
-            let [a, b] = x.texts.party_in_info[0].clone();
-            let mut info = a;
-            info.extend_from_slice(&crate::disp::member_name(x, i32::from(m.face_num)));
-            info.extend_from_slice(&b);
+            let name = crate::disp::member_name(x, i32::from(m.face_num));
+            let info = crate::menus::party_menus::naming(x, &x.texts.party_in_info[0], &name);
             m.open_info(x, [Some(&info), None, None, None]);
             m.init_cursors();
             m.proccess += 1;
@@ -302,12 +301,13 @@ fn close_panels(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
 pub fn personal_menu_ts(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
     match m.proccess {
         0 => {
-            let rows = item_rows(m);
+            let rows = item_rows(m, x);
             extract_menu(m, rows);
             x.req.push(Request::TargetFix(true));
             x.change_target(None);
             m.menu_status = 0;
-            m.reverse_head = 254;
+            // All rows but the first, of eight or of Vol. 1 of Japan's seven.
+            m.reverse_head = if m.volume.first() { 126 } else { 254 };
             open(m, x, 3, 34);
             m.proccess += 1;
         }
@@ -393,7 +393,7 @@ pub fn target_menu_t(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
     let mut buf = Vec::new();
     let mut cands = Vec::new();
     for c in x.world.party.iter().flatten() {
-        str_cat(&mut buf, &c.name, 16);
+        push_slot(x.texts.volume, &mut buf, &c.name);
         cands.push(c.clone());
     }
     m.lists[i].y = cands.len() as i16;
@@ -446,6 +446,8 @@ pub fn target_menu_t(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
 /// heal) goes on: the member's order, and the menu shuts.
 pub fn chat_menu_t(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
     let i = m.list_at(m.menu);
+    // Vol. 1 of Japan lists the Sprite Ocarina's order here too.
+    let orders = if m.volume.first() { 8 } else { 7 };
     match m.proccess {
         0 => {
             open(m, x, 3, 45);
@@ -467,8 +469,8 @@ pub fn chat_menu_t(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
                 l.page = 0;
                 l.page_num = 3;
                 l.x = 12;
-                l.y = 7;
-                l.my = 7;
+                l.y = orders;
+                l.my = orders;
                 m.exception_disp = 2;
                 m.reverse_head = 4093;
                 change(m, x, 3, 46);
@@ -494,7 +496,7 @@ pub fn chat_menu_t(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
             match l.page {
                 0 => {
                     m.reverse_head = 4093;
-                    l.my = 7;
+                    l.my = orders;
                 }
                 1 | 2 => {
                     m.reverse_head = 4095;
@@ -555,7 +557,8 @@ pub fn chat_menu_t(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
 
 /// ChatMenuT's frames after its breath: the flips back (when it woke the
 /// tasks), `Disp; Breath` until `n` is 0, then the order: member 1 to
-/// cast skill 155 on the player (`RequestChatCmd(5)`).
+/// cast skill 155 (154 on Vol. 1 of Japan) on the player
+/// (`RequestChatCmd(5)`).
 pub fn chat_tail(m: &mut MenuCtrl, woke: bool, n: u8, x: &mut Ctx) -> Option<Cont> {
     if woke {
         m.still = 0;
@@ -566,7 +569,8 @@ pub fn chat_tail(m: &mut MenuCtrl, woke: bool, n: u8, x: &mut Ctx) -> Option<Con
         return Some(Cont { woke: false, cursors: false, after: After::ChatT(n - 1) });
     }
     if let (Some(c), Some(p)) = (&x.world.party[1], &x.world.party[0]) {
-        x.req.push(Request::ChatOrder { member: c.handle, cmd: 5, target: p.handle, skill: 155 });
+        let skill = if m.volume.first() { 154 } else { 155 };
+        x.req.push(Request::ChatOrder { member: c.handle, cmd: 5, target: p.handle, skill });
     }
     m.wait_count = 0;
     m.proccess = 21;

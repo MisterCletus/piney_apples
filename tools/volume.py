@@ -1,5 +1,6 @@
 """The disc a harness runs the game's code from: PINEY_VOLUME names it
-(infection, mutation, outbreak or quarantine; infection by default).
+(infection, mutation, outbreak, quarantine or infection-jp; infection by
+default).
 
     ELF, ISO, DATA   the volume's executable, disc image and DATA.BIN
     va(inf_addr)     Infection's address of a global carried to the volume:
@@ -7,6 +8,11 @@
                      the same symbol by name (a later volume's names come
                      from the `<elf>.syms` sidecar piney-gen syms writes),
                      the same offset into it
+    member(cls, off) where the disc keeps the member Infection keeps at
+                     `off` of class `cls` (Japan's debug types; the later
+                     American discs are stripped and lay these out alike)
+    NAME, JAPAN      the game, and whether the disc is the Japanese one: its
+                     engine is Infection's but where JAPAN says
 
 A harness written against Infection keeps its addresses as Infection's and
 passes each through va(), so that it runs on any volume whose code has the
@@ -20,10 +26,15 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXECUTABLES = {"infection": "SLUS_202.67", "mutation": "SLUS_205.62", "outbreak": "SLUS_205.63",
-               "quarantine": "SLUS_205.64"}
-NAME = os.environ.get("PINEY_VOLUME", "infection")
-if NAME not in EXECUTABLES:
-    raise SystemExit("PINEY_VOLUME=%s: want one of %s" % (NAME, ", ".join(EXECUTABLES)))
+               "quarantine": "SLUS_205.64", "infection-jp": "SLPS_251.21"}
+DISC = os.environ.get("PINEY_VOLUME", "infection")
+if DISC not in EXECUTABLES:
+    raise SystemExit("PINEY_VOLUME=%s: want one of %s" % (DISC, ", ".join(EXECUTABLES)))
+JAPAN = DISC.endswith("-jp")
+# Japan's Vol. 1, the first of the eight discs made.
+FIRST = DISC == "infection-jp"
+NAME = DISC.removesuffix("-jp")
+AMERICAN_INFECTION = DISC == "infection"
 
 
 def paths(name):
@@ -33,7 +44,7 @@ def paths(name):
             os.path.join(disc, "DATA", "DATA.BIN"))
 
 
-ELF, ISO, DATA = paths(NAME)
+ELF, ISO, DATA = paths(DISC)
 INF_ELF = paths("infection")[0]
 
 
@@ -127,10 +138,14 @@ SECTIONS = {"main": 0, "gcmn": 1, "demo": 2, "desktop": 3, "toppage": 4}
 @functools.lru_cache(maxsize=None)
 def carry():
     """The generator's carry of Infection's globals to this volume
-    (work/analysis/carry/<volume>.json, piney-gen carry): by section, the
-    rows (Infection's address, its size, the volume's address), sorted."""
+    (work/analysis/carry/<volume>.json, piney-gen carry; a Japanese disc's,
+    piney-gen places): by section, the rows (Infection's address, its size,
+    the volume's address), sorted."""
     import json
-    rows = json.load(open(os.path.join(ROOT, "work", "analysis", "carry", CARRY_FILES[NAME] + ".json")))
+    if JAPAN:
+        rows = places()
+    else:
+        rows = json.load(open(os.path.join(ROOT, "work", "analysis", "carry", CARRY_FILES[NAME] + ".json")))
     out = {}
     for section, inf, size, here in rows:
         out.setdefault(section, []).append((inf, size, here))
@@ -139,13 +154,22 @@ def carry():
     return out
 
 
-def carried(inf_addr, overlay):
-    """The carry's place for `inf_addr`: in the overlay's rows, then main's,
-    then any section's; None where no carried global holds it."""
+def places():
+    """A Japanese disc's rows (crates/piney-gen/src/japan/<disc>.tsv), those
+    it lacks left out."""
+    path = os.path.join(ROOT, "crates", "piney-gen", "src", "japan", DISC + ".tsv")
+    cells = [line.split("\t") for line in open(path) if not line.startswith("#")]
+    return [(SECTIONS[c[0]], int(c[1], 16), int(c[3], 16), int(c[2], 16)) for c in cells if c[1] != "-" and c[2] != "-"]
+
+
+def carried(inf_addr, overlay, others=False):
+    """The carry's place for `inf_addr`: in the overlay's rows, then main's
+    (with `others`, in the other overlays'); None where no carried global
+    holds it."""
     import bisect
     c = carry()
-    order = [SECTIONS.get(overlay, 1), 0] + [k for k in c if k not in (SECTIONS.get(overlay, 1), 0)]
-    for section in order:
+    own = [SECTIONS.get(overlay, 1), 0]
+    for section in [k for k in c if k not in own] if others else own:
         rows = c.get(section, [])
         i = bisect.bisect_right(rows, (inf_addr, 1 << 32, 0)) - 1
         if i >= 0:
@@ -160,13 +184,15 @@ def inf_of(here, overlay="gcmn"):
     holds the volume's `here` (the overlay's rows, then main's), or `here`
     itself where none does, for a harness that reports the game's pointers
     as the port names them."""
-    if NAME == "infection":
+    if AMERICAN_INFECTION:
         return here
     c = carry()
     for section in (SECTIONS.get(overlay, 1), 0):
-        for inf, size, at in c.get(section, []):
-            if at <= here < at + max(size, 1):
-                return inf + (here - at)
+        # the last to start: a global shorter here than in Infection seems to run into the next
+        held = [(at, inf) for inf, size, at in c.get(section, []) if at <= here < at + max(size, 1)]
+        if held:
+            at, inf = max(held)
+            return inf + (here - at)
     return here
 
 
@@ -174,13 +200,18 @@ def va(inf_addr, overlay="gcmn"):
     """Infection's `inf_addr` in this volume: where the carry put the global
     that holds it (the generator's own finding, which also tells apart the
     names that repeat), else by the symbol's carried name."""
-    if NAME == "infection":
+    if AMERICAN_INFECTION:
         return inf_addr
     here = carried(inf_addr, overlay)
     if here is not None:
         return here
+    # The overlays share their addresses: another's global only where this
+    # one has nothing there.
     hit = program(INF_ELF, overlay).symbol_at(inf_addr, 0)
     if hit is None:
+        here = carried(inf_addr, overlay, others=True)
+        if here is not None:
+            return here
         raise KeyError("no Infection symbol holds 0x%08x" % inf_addr)
     sym, off = hit
     # The sidecar files a name under the overlay it was carried from, which
@@ -190,6 +221,48 @@ def va(inf_addr, overlay="gcmn"):
         if here is not None:
             return here.value + off
     raise KeyError("%s (Infection 0x%08x) is not in %s" % (sym.name, inf_addr, NAME))
+
+
+def va_here(inf_addr, overlay="gcmn"):
+    """`va`, or None where this disc has no such global."""
+    try:
+        return va(inf_addr, overlay)
+    except KeyError:
+        return None
+
+
+@functools.lru_cache(maxsize=None)
+def classes(path):
+    """{class: [size, {member: offset}]} of an executable's debug types, the
+    first declaration of each name; kept beside the disc in work/."""
+    import json
+    cache = os.path.join(os.path.dirname(os.path.dirname(path)), "members.json")
+    if os.path.exists(cache) and os.path.getmtime(cache) > os.path.getmtime(path):
+        with open(cache, encoding="utf-8") as f:
+            return json.load(f)
+    import dwarf1
+    import elf
+    out = {}
+    for d in dwarf1.Dwarf(elf.Elf(path)).dies.values():
+        if d.tag not in dwarf1.AGGREGATES or not d.name or d.name in out:
+            continue
+        members = {c.name: dwarf1.member_offset(c) for c in d.children if c.tag == dwarf1.TAG_member and c.name}
+        if members:
+            out[d.name] = [d.attrs.get(dwarf1.AT_byte_size), members]
+    with open(cache, "w", encoding="utf-8") as f:
+        json.dump(out, f)
+    return out
+
+
+def member(cls, off):
+    """This disc's offset of what Infection keeps at `off` of class `cls`."""
+    if not JAPAN:
+        return off
+    at, name = max((at, name) for name, at in classes(INF_ELF)[cls][1].items() if at <= off)
+    here = classes(ELF)[cls][1].get(name)
+    if here is None:
+        raise KeyError("%s::%s (Infection +0x%x) is not in %s" % (cls, name, off, DISC))
+    return here + off - at
 
 
 # ccSkill: from Mutation on a vector at +0x70 (where the target stood when
@@ -288,6 +361,71 @@ def number():
     return struct.unpack("<i", p.read(p.symbol_named("volumeNum").value, 4))[0]
 
 
+def port_id():
+    """The number the port's probes name this disc by
+    (piney_data::volume::Volume::id)."""
+    return number() + 4 * JAPAN
+
+
+def own_result(r):
+    """This disc's own number for `ccSaveSys.result` `r` of the engine's
+    (America's): Japan's `saveSysMsg` words once what America words for each
+    card slot (piney_data::card_message)."""
+    if not JAPAN or r < 0:
+        return r
+    n = r & 0xfff
+    return r - sum(second <= n for second in (6, 20, 22, 27, 33, 37))
+
+
+# The sound rows Japan's Vol. 1 lacks (piney_data::sound::number).
+MISSING_SE = (70, *range(99, 104), 196, 197, 213, 214, 232, 233, 234, 236) if DISC == "infection-jp" else ()
+
+
+def own_se(n):
+    """This disc's own row of `seData` for the engine's sound `n` (the later
+    discs' numbers)."""
+    return n - sum(m < n for m in MISSING_SE)
+
+
+def engine_se(own):
+    """The engine's number for this disc's own sound row `own`."""
+    return next(n for n in range(own, own + 32) if n not in MISSING_SE and own_se(n) == own)
+
+
+def own_texture(n):
+    """This disc's own row of `particleCcsAnmTbl` for the engine's texture
+    `n`: Japan's Vol. 1 has not got 59-66 yet."""
+    return n - 8 if DISC == "infection-jp" and n >= 67 else n
+
+
+def engine_texture(own):
+    """The engine's number for this disc's own texture `own` (-1: none)."""
+    return own + 8 if DISC == "infection-jp" and own >= 59 else own
+
+
+def own_root(n):
+    """This disc's own `ccEntryParam.entRoot` for the engine's `n`, who
+    placed an object: America's 0 (an event), 1 (a corpse) and 2 (a portal)
+    are 2, 0 and 1 on Japan's Vol. 1."""
+    return (n + 2) % 3 if DISC == "infection-jp" and 0 <= n <= 2 else n
+
+
+def engine_root(own):
+    """The engine's number for this disc's own `entRoot` `own`."""
+    return (own + 1) % 3 if DISC == "infection-jp" and 0 <= own <= 2 else own
+
+
+def own_op(code):
+    """This disc's own code for event instruction `code` as Infection numbers
+    it: Japan's Vol. 1 lacks seven of them
+    (piney_event::official::LATER_CODES)."""
+    if DISC != "infection-jp":
+        return code
+    missing = (46, 47, 82, 99, 109, 129, 152)
+    assert code not in missing and code <= 163, code
+    return code - sum(m < code for m in missing)
+
+
 def card_dir():
     """The disc's save directory on the memory card, without its leading
     `/`: `mcDirName[volumeNum - 1]` as the executable holds them."""
@@ -306,7 +444,9 @@ SLOT_SIZE = 0x8530 if NAME == "infection" else 0x8530 + 0x854
 def mail_at(inf_off):
     """A MailList_control field's offset in this volume: from Mutation on
     PhotName holds 30 photos (Infection's 27), so Tempstream (+0x7c) and
-    what follows move 12 bytes on."""
+    what follows move 12 bytes on. Japan's discs state their own."""
+    if JAPAN:
+        return member("MailList_control", inf_off)
     return inf_off if NAME == "infection" or inf_off < 0x7C else inf_off + 0xC
 
 
@@ -340,8 +480,24 @@ def remarks():
 
 def last_menu_list():
     """`menuList`'s last row: 88 on Infection, 92 from Mutation on (its
-    `InitMenuList` loop, 93 rows)."""
-    return 88 if NAME == "infection" else 92
+    `InitMenuList` loop, 93 rows), 85 on Japan's Vol. 1."""
+    return 85 if DISC == "infection-jp" else 88 if NAME == "infection" else 92
+
+
+def own_menu(n):
+    """This disc's own number for the engine's menu `n`, America's: Japan's
+    Vol. 1 has neither Voiceover (19), Movie Text (20) nor Area Information
+    (87), and says 85 for no menu (88)."""
+    if DISC != "infection-jp" or n <= 18:
+        return n
+    return 85 if n == 88 else n - 2
+
+
+def engine_menu(own):
+    """The engine's number for this disc's own menu `own`."""
+    if DISC != "infection-jp" or own <= 18:
+        return own
+    return 88 if own == 85 else own + 2
 
 
 def menu_at(inf_off):
@@ -350,6 +506,8 @@ def menu_at(inf_off):
     and protectChar and all after it 4 on. From Outbreak on a word after
     dummyTarget moves itemNum and trapNum 8 on (DataDrainMenu, OUT gcmn
     0x0054ca44: itemNum at +0x240)."""
+    if DISC == "infection-jp":
+        return member("ccMenuCtrl", inf_off)
     if NAME == "infection" or inf_off < 0x12C:
         return inf_off
     if inf_off >= 0x238 and NAME in ("outbreak", "quarantine"):

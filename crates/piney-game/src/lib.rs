@@ -787,6 +787,7 @@ impl App {
         self.last = now;
         let rate = f64::from(self.mode.frame_rate().max(1));
         let speed = self.fast_speed();
+        let measure = !self.deck.wait_for_field && self.redraw_trace.is_some();
         let due = self.pace.due(elapsed, rate, speed, now);
         let pending = self.undrawn.pending();
         let mut submitted = false;
@@ -888,11 +889,15 @@ impl App {
                     )
                 });
             }
+            let begin_step = measure.then(Instant::now);
             let mut frame = if self.deck.snow {
                 self.deck.history.capture_snow(|| self.mode.step(&self.pad))
             } else {
                 self.mode.step(&self.pad)
             };
+            if let (Some(t), Some(trace)) = (begin_step, &mut self.redraw_trace) {
+                trace.stages.step += t.elapsed();
+            }
             self.deck.detail(&mut frame);
             if let Some(renderer) = &mut self.renderer {
                 renderer.set_looks(self.mode.looks());
@@ -921,10 +926,18 @@ impl App {
             // stream's feedback).
             if let Some(renderer) = &mut self.renderer {
                 submitted = true;
+                let mut feedback = std::time::Duration::ZERO;
                 self.undrawn.stepped(frame, self.mode.archive(), |f, overlay| {
+                    let start = measure.then(Instant::now);
                     renderer.set_overlay(overlay);
                     renderer.render(f);
+                    if let Some(start) = start {
+                        feedback = start.elapsed();
+                    }
                 });
+                if let Some(trace) = &mut self.redraw_trace {
+                    trace.stages.feedback += feedback;
+                }
             }
             self.keep_rewind_state(None);
         }
@@ -934,7 +947,40 @@ impl App {
             && self.quit.is_none()
             && self.rewinding.is_none()
             && rate == 2.0;
+        let fast_this_frame = speed.is_some() || self.fast_speed().is_some();
+        if measure && let Some(trace) = &mut self.redraw_trace {
+            trace.stages.speed = match speed {
+                None => "1x",
+                Some(fast::Speed::Times(2)) => "2x",
+                Some(fast::Speed::Times(3)) => "3x",
+                Some(fast::Speed::Times(_)) => "4x",
+                Some(fast::Speed::Max) => "max",
+            };
+            trace.stages.context = self.mode.motion_context().err().unwrap_or("field");
+            if submitted && trace.stages.context == "field" {
+                trace.nearby(self.mode.deck_nearby());
+            } else if trace.stages.context != "field" {
+                trace.nearby(None);
+            }
+            trace.stages.snow = if self.deck.snow && submitted { self.deck.history.visible_snow() } else { 0 };
+            trace.stages.decision = if fast_this_frame {
+                "fast"
+            } else if steps == 0 {
+                if self.undrawn.pending() { "exact" } else { "repeat" }
+            } else if !regular {
+                "control_or_rate"
+            } else if pending {
+                "pending"
+            } else if !submitted {
+                "no_draw"
+            } else {
+                "native"
+            };
+        }
         self.draw_window(steps, submitted, regular && !pending);
+        if measure && let (Some(trace), Some(renderer)) = (&mut self.redraw_trace, &self.renderer) {
+            trace.after_draw(renderer.as_ref());
+        }
         // The sound kept in step with the frames run.
         let pace = self.fast.sound(speed, f64::from(steps) * rate, elapsed.as_secs_f64() * fast::VBLANK_HZ);
         if pace != self.sound_pace
@@ -975,17 +1021,38 @@ impl App {
             let scene = if regular && submitted { self.mode.motion_scene() } else { None };
             let continuous = steps == 1 && self.deck.missed == 0;
             let camera = if self.deck.camera && scene.is_some() { self.mode.motion_camera() } else { None };
-            if let Some((mid, n, rigid, flakes)) =
-                self.deck.history.advance(scene, continuous, self.undrawn.pair(), camera)
+            let begin = self.redraw_trace.as_ref().map(|_| Instant::now());
+            self.deck.history.3.enabled = self.deck.motion;
+            let result = self.deck.history.advance(scene, continuous, self.undrawn.pair(), camera);
+            if let (Some(t), Some(trace)) = (begin, &mut self.redraw_trace) {
+                trace.stages.interpolate = t.elapsed();
+                trace.stages.motion = self.deck.history.3;
+                if regular && submitted {
+                    trace.stages.decision = match &result {
+                        Ok(_) => "midpoint",
+                        Err("ineligible") => trace.stages.context,
+                        Err(reason) => reason,
+                    };
+                }
+            }
+            if let Ok((mid, n, rigid, flakes)) = result
                 && let Some(renderer) = &mut self.renderer
             {
+                let begin = self.redraw_trace.as_ref().map(|_| Instant::now());
                 renderer.set_overlay(None);
                 renderer.render(&mid);
+                if let (Some(t), Some(trace)) = (begin, &mut self.redraw_trace) {
+                    trace.stages.render = t.elapsed();
+                }
                 self.deck.output = deck::Output::Intermediate(n, rigid, flakes);
                 return;
             }
         }
+        let begin = self.redraw_trace.as_ref().filter(|_| self.undrawn.pending()).map(|_| Instant::now());
         self.draw();
+        if let (Some(t), Some(trace)) = (begin, &mut self.redraw_trace) {
+            trace.stages.render = t.elapsed();
+        }
     }
 
     /// The frame a redraw held back, drawn.
@@ -1099,7 +1166,7 @@ impl App {
             && (!self.deck.wait_for_field || self.mode.motion_scene().is_some())
         {
             self.deck.wait_for_field = false;
-            trace.start(self.frame_no);
+            trace.start(self.frame_no, slot);
         }
         self.renew_lost_device();
         self.tick(slot);
@@ -1165,7 +1232,7 @@ impl App {
             w.presenter.present(renderer.as_ref(), &view, w.config.width, w.config.height, crtc, overlay.as_ref());
         renderer.gpu().queue.submit([commands]);
         let ready = Instant::now();
-        let delay = self.deck.handoff_delay(slot, ready, speed.is_some());
+        let delay = self.deck.handoff_delay(slot, ready, self.deck.bypass_wait(speed));
         if !delay.is_zero() {
             std::thread::sleep(delay);
         }
@@ -1427,7 +1494,7 @@ fn handle(events: Vec<Event>, audio: Option<&Audio>) {
             (Event::TobjSeLoopStart, Some(a)) => a.tobj_se_loop_start(),
             (Event::SeLoopOn { keeper, n, pos, ear }, Some(a)) => a.kept_loop_on(*keeper, *n, ear.as_ref(), pos),
             (Event::SeLoopOff { keeper, n, forget }, Some(a)) => a.kept_loop_off(*keeper, *n, *forget),
-            (Event::SoundGameOver, Some(a)) => a.game_over(),
+            (Event::SoundGameOver { replaced }, Some(a)) => a.game_over(*replaced),
             (Event::TobjSeLoop { pos, rate, ear }, Some(a)) => a.tobj_se_loop(ear, pos, *rate),
             (Event::DesktopBgm(n), Some(a)) => a.desktop_bgm(*n),
             (Event::Bgm(n), Some(a)) => a.bgm(*n),
@@ -1471,7 +1538,7 @@ fn handle(events: Vec<Event>, audio: Option<&Audio>) {
             (Event::PortVolume { port, volume }, Some(a)) => a.port_volume(*port, *volume),
             (Event::HoldBgm, Some(a)) => a.hold_bgm(),
             (Event::AllSoundOff, Some(a)) => a.all_sound_off(),
-            (Event::GameInterrupt, Some(a)) => a.game_interrupt(),
+            (Event::GameInterrupt { replaced }, Some(a)) => a.game_interrupt(*replaced),
             (Event::MovieAudioStop, Some(a)) => a.movie_stream_stop(),
             // Nothing to hear without an output.
             (
@@ -1491,7 +1558,7 @@ fn handle(events: Vec<Event>, audio: Option<&Audio>) {
                 | Event::GateHackSound(_)
                 | Event::Se3d { .. }
                 | Event::TobjSeLoopStart
-                | Event::SoundGameOver
+                | Event::SoundGameOver { .. }
                 | Event::TobjSeLoop { .. }
                 | Event::SqPlay(_)
                 | Event::SqStop(_)
@@ -1500,7 +1567,7 @@ fn handle(events: Vec<Event>, audio: Option<&Audio>) {
                 | Event::PortVolume { .. }
                 | Event::HoldBgm
                 | Event::AllSoundOff
-                | Event::GameInterrupt
+                | Event::GameInterrupt { .. }
                 | Event::MovieAudio(_)
                 | Event::StreamPcm(_)
                 | Event::StreamMusic { .. }
@@ -1691,7 +1758,7 @@ fn make_mode(name: &str, assets: &mut Assets, o: &Options) -> Result<Box<dyn Mod
             let mut disc = crate::open_disc(&o.iso).map_err(|e| format!("{}: {e}", o.iso.display()))?;
             let text = piney_desktop::InitText::from_disc(&mut disc).map_err(|e| format!("ccSaveData::Init: {e}"))?;
             let mut state = piney_desktop::SaveState::fresh_with(&text);
-            state.voice = o.session.voice;
+            state.voice = crate::mode::voice_given(text.volume, o.session.voice);
             // Until the event scripts run: mail delivered as `NewMail` does.
             for &m in &o.mail {
                 state.save.new_mail(m);
@@ -1789,6 +1856,14 @@ fn make_mode(name: &str, assets: &mut Assets, o: &Options) -> Result<Box<dyn Mod
         }
         _ => Err(format!("unknown mode {name}")),
     }
+}
+
+/// The build played when none is named: America's, else Japan's.
+fn default_build() -> Option<PathBuf> {
+    piney_data::volume::Region::ALL
+        .into_iter()
+        .filter_map(piney_data::home::build)
+        .find(|d| !piney_data::pack::volumes_in(d).is_empty())
 }
 
 /// Volume `v`'s tables from `disc`, all of them read: what is wrong with
@@ -1891,6 +1966,8 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
             "--deck-paced" => deck.paced = true,
             "--deck-camera" => deck.camera = true,
             "--deck-snow" => deck.snow = true,
+            "--deck-steady" => deck.steady = true,
+            "--deck-motion" => deck.motion = true,
             "--deck-exact" => deck.exact = true,
             "--trace-field" => deck.wait_for_field = true,
             "--town-bench" | "--probe-check" => {
@@ -1906,15 +1983,13 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
             }
             "--game" => game = args.next().map(PathBuf::from),
             "--volume" => {
-                volume_arg = match args.next().as_deref().map(str::to_ascii_lowercase).as_deref() {
-                    Some("1" | "inf" | "infection") => Some(piney_data::volume::Volume::Inf),
-                    Some("2" | "mut" | "mutation") => Some(piney_data::volume::Volume::Mut),
-                    Some("3" | "out" | "outbreak") => Some(piney_data::volume::Volume::Out),
-                    Some("4" | "qua" | "quarantine") => Some(piney_data::volume::Volume::Qua),
-                    v => {
-                        tracing::error!("--volume wants 1-4 or inf, mut, out, qua, not {}", v.unwrap_or("nothing"));
-                        return ExitCode::from(2);
-                    }
+                let said = args.next().unwrap_or_default();
+                volume_arg = piney_data::volume::Volume::named(&said);
+                if volume_arg.is_none() {
+                    tracing::error!(
+                        "--volume wants 1-4 or inf, mut, out, qua (5 or infj for Japan's first), not {said:?}"
+                    );
+                    return ExitCode::from(2);
                 }
             }
             "--mode" => mode_name = args.next().unwrap_or(mode_name),
@@ -1960,7 +2035,7 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
                 );
                 println!(
                     "--iso PATH: a disc image, or a disc of a build (DIR/outbreak.disc); --game DIR: a piney-build build (by default {}), its launcher when it holds more than one disc; --volume 1-4 (inf, mut, out, qua): that disc of the build, no launcher",
-                    piney_data::home::build().map_or_else(|| "none".into(), |d| d.display().to_string())
+                    default_build().map_or_else(|| "none".into(), |d| d.display().to_string())
                 );
                 println!(
                     "piney-game [--iso PATH] [--mode MODE] --shot OUT.png [--frames N] [--press F[-G]:BUTTON,... | --replay FILE] [--every N] [--fast N]"
@@ -1975,6 +2050,8 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
                 println!("--deck-original-detail: let Modern honor the original model choices in play");
                 println!("--deck-paced: align the handoff after GPU submission with --deck-direct --deck-fifo");
                 println!("--deck-direct: use the Deck deadline directly with --deck-rate");
+                println!("--deck-motion: sample short field camera turns on their arc for matched scenery");
+                println!("--deck-steady: keep fixed-speed fast-forward and recovery on paced deadlines");
                 println!("--deck-snow: render supported field flakes between eligible game poses");
                 println!("--deck-camera: match rigid scenery in world space at 60");
                 println!("--deck-fifo: request strict FIFO presentation for this session");
@@ -2030,7 +2107,7 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
     let mut built: Vec<PathBuf> = Vec::new();
     let build = match &game {
         Some(dir) => Some(dir.clone()),
-        None if !iso_given => piney_data::home::build().filter(|d| !piney_data::pack::volumes_in(d).is_empty()),
+        None if !iso_given => default_build(),
         None => None,
     };
     if volume_arg.is_some() && build.is_none() {
@@ -2570,6 +2647,10 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
     let (tuning, mouse_camera) = (settings::tuning::tuning(&run), settings::tuning::mouse(&run));
     let fast = fast::FastForward::new(fast::Config::of(&run));
     let state_controls = states::Controls::new(states::Config::of(&run));
+    if deck.steady && !deck.paced {
+        tracing::error!("--deck-steady requires --deck-paced");
+        return ExitCode::from(2);
+    }
     if deck.paced && !(deck.direct && deck.fifo && deck.rate == Some(deck::Rate::Smooth)) {
         tracing::error!("--deck-paced requires --deck-direct --deck-fifo --deck-rate 60");
         return ExitCode::from(2);
@@ -2647,4 +2728,27 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
     }
     app.remember_window();
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod testing {
+    /// FNV-1a, as the harnesses under `tools/` hash a line of text.
+    pub fn fnv(b: &[u8]) -> u32 {
+        b.iter().fold(0x811c_9dc5, |h, &c| (h ^ u32::from(c)).wrapping_mul(0x0100_0193))
+    }
+
+    /// The check image of `volume` ([`crate::check_image`]), or None, said
+    /// aloud, when it is not there or the game does not take that disc yet.
+    pub fn check_disc(volume: piney_data::volume::Volume) -> Option<std::path::PathBuf> {
+        if !volume.taken() {
+            eprintln!("{} is taken only with PINEY_UNFINISHED; skipped", volume.dir());
+            return None;
+        }
+        let iso = crate::check_image(volume.dir());
+        if !iso.exists() {
+            eprintln!("{}.iso not present; skipped", volume.dir());
+            return None;
+        }
+        Some(iso)
+    }
 }

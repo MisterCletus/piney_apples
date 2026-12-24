@@ -16,7 +16,7 @@ use piney_data::names;
 use piney_data::save::SaveData;
 use piney_data::tables::book::Book as Tables;
 use piney_data::tables::sjis::encode;
-use piney_desktop::draw::kanji::{Kt, str_width};
+use piney_desktop::draw::kanji::{Kt, full_width, str_width};
 use piney_desktop::eef::from_int;
 
 use crate::Request;
@@ -24,6 +24,7 @@ use crate::ctrl::{Ctx, Draw, MenuCtrl};
 use crate::menus::personal::{check_fade, delete_fade};
 use crate::spr::{Grid, Obj, Spr};
 use crate::window::{Cursor, SelectBox, disp_scroll_bar, disp_square, set_type};
+use piney_data::volume::{Revision, Volume};
 
 /// `saveData` offsets the books read and write.
 pub mod save {
@@ -197,11 +198,13 @@ pub struct Env {
     pub t: &'static Tables,
     #[serde(with = "piney_data::keyed::fixed")]
     pub world: &'static piney_data::tables::world::World,
-    /// `volumeNum`: 1 Infection ... 4 Quarantine.
-    pub volume_num: i32,
+    pub volume: Volume,
     /// Mutation's book.cpp, which the later volumes keep: three more
     /// members and six more NPCs on book III, list buttons further right.
     pub later: bool,
+    /// Vol. 1 of Japan ([`Volume::first`]): its own layouts, and every number
+    /// in full width with its unit after it.
+    pub first: bool,
 }
 
 /// Book III's other people (`npcTbl` 30-65) and players (66-79).
@@ -217,8 +220,9 @@ impl Env {
         Env {
             t: piney_data::tables::book::of(v),
             world: piney_data::tables::world::of(v),
-            volume_num: v.number(),
+            volume: v,
             later: v.later(),
+            first: v.first(),
         }
     }
 
@@ -235,7 +239,25 @@ impl Env {
     /// Outbreak's book.cpp, which Quarantine keeps: book VIII's Grunties
     /// all met stop their page's help.
     pub fn outbreak(&self) -> bool {
-        self.volume_num >= 3
+        self.volume.revision() >= Revision::Out
+    }
+
+    /// The font its numbers are in: `ccKanji`'s kt 1, 0 as the text on Japan's
+    /// Vol. 1.
+    fn number_kt(&self) -> Kt {
+        if self.first { Kt::SmallProportional } else { Kt::SmallFixed }
+    }
+
+    /// `ascii`, a number as `sprintf` wrote it, as the disc shows it: on
+    /// Japan's Vol. 1 in full width with its `unit`.
+    fn number(&self, ascii: &str, unit: &str) -> Vec<u8> {
+        if self.first { [full_width(ascii.as_bytes()), encode(unit)].concat() } else { ascii.as_bytes().to_vec() }
+    }
+
+    /// `n` and `unit` (`"%d%s"`) in a line of text.
+    fn count(&self, n: i32, unit: &str) -> Vec<u8> {
+        let digits = n.to_string().into_bytes();
+        [if self.first { full_width(&digits) } else { digits }, encode(unit)].concat()
     }
 
     /// Where a list page puts its button: x 61, 71 from Mutation on.
@@ -248,14 +270,15 @@ impl Book {
     /// `BOOK::BOOK(t)` (0x0040c7b0): the sprites, `SetCharInfo`, the enemy
     /// list, and the list pages of books III, IV and V.
     pub fn new(ty: i32, x: &Ctx, env: &Env) -> Book {
+        let volume = x.texts.volume;
         let mut b = Book {
             ty,
-            bg: Spr::new(Obj::BookBg, 1),
-            win: Spr::new(Obj::BookWin, 256),
+            bg: Spr::new(volume, Obj::BookBg, 1),
+            win: Spr::new(volume, Obj::BookWin, 256),
             win_cursor: Cursor::default(),
-            button: Spr::new(Obj::BookButton, 256),
-            title: Spr::new(Obj::BookTitle, 32),
-            msg: (0..MSG_ROWS).map(|i| Spr::new(Obj::BookMsg(i as u8), 16)).collect(),
+            button: Spr::new(volume, Obj::BookButton, 256),
+            title: Spr::new(volume, Obj::BookTitle, 32),
+            msg: (0..MSG_ROWS).map(|i| Spr::new(volume, Obj::BookMsg(i as u8), 16)).collect(),
             sel: 0,
             char_data: set_char_info(x, env),
             enemy_data: Vec::new(),
@@ -315,7 +338,7 @@ impl Book {
     /// it stays `val`.
     pub fn check_book_limit(&mut self, env: &Env, idx: i32, val: i32) -> i32 {
         self.count_over = 0;
-        let vol = if env.volume_num == 0 { 1 } else { env.volume_num } - 1;
+        let vol = env.volume.number() - 1;
         let capped = !env.outbreak() || vol < 3;
         let t = env.t;
         let (table, per): (&[i32], i32) = match self.ty {
@@ -345,13 +368,13 @@ impl Book {
     }
 
     /// `ccKanji::Disp(k, text, -1, 1, 1)` where `k` stands.
-    fn text_of(k: &Spr, draws: &mut Vec<Draw>, text: Vec<u8>, kt: i32) {
+    fn text_of(k: &Spr, draws: &mut Vec<Draw>, text: Vec<u8>, kt: Kt) {
         let rgba = [k.rgb[0], k.rgb[1], k.rgb[2], k.alpha as u8];
         draws.push(Draw::Text { obj: k.obj, text, dx: k.dx, dy: k.dy, rgba, count: -1, kt });
     }
 
     /// `ccKanji::Disp(msg[i], text, -1, 1, 1)`.
-    fn text(&self, draws: &mut Vec<Draw>, i: usize, text: Vec<u8>, kt: i32) {
+    fn text(&self, draws: &mut Vec<Draw>, i: usize, text: Vec<u8>, kt: Kt) {
         Book::text_of(&self.msg[i], draws, text, kt);
     }
 
@@ -398,30 +421,33 @@ impl Book {
             disp_scroll_bar(&mut b.win, 0, s.page_index_num, s.page_top, s.all_index_num);
         };
         let shown = self.sel + self.scroll.all_index;
+        // The cursor's cells and a list's scroll bar, by disc.
+        let by = |america, japan| if env.first { japan } else { america };
         match self.ty {
             0 => cursor(self, 16, self.sel),
-            1 => cursor(self, 19, self.sel),
+            1 => cursor(self, by(19, 23), self.sel),
             2 if self.is_sub_win_open == 0 => {
-                cursor(self, 16, shown);
-                bar(self, 252, 96);
+                cursor(self, by(16, 15), shown);
+                bar(self, by(252, 238), 96);
             }
             3 if self.is_sub_win_open == 0 => {
                 cursor(self, 16, shown);
                 bar(self, 252, 76);
             }
             4 => {
-                cursor(self, 16, shown);
-                bar(self, 252, 76);
+                let total = i32::from(self.sel == 0);
+                cursor(self, by(16, 21 + total), shown);
+                bar(self, by(252, 318), 76);
             }
-            5 => cursor(self, 21, self.sel),
-            6 => cursor(self, 16, self.sel),
+            5 => cursor(self, by(21, 24), self.sel),
+            6 => cursor(self, by(16, 18), self.sel),
             7 => {
                 if self.is_sub_win_open == 0 {
                     cursor(self, 10, self.sel);
                 }
                 if self.is_sub_win_open == 2 {
-                    cursor(self, 14, shown);
-                    bar(self, 224, 76);
+                    cursor(self, by(14, 17), shown);
+                    bar(self, by(224, 262), 76);
                 }
             }
             _ => {}
@@ -438,10 +464,11 @@ impl Book {
     }
 
     /// `BOOK::PadControl` (0x0040d870): the page's own, then the cancel
-    /// button closes the book.
+    /// button closes the book (Japan's Vol. 1 with a sub-window open too,
+    /// which its page has closed by then).
     fn pad_control(&mut self, m: &mut MenuCtrl, x: &mut Ctx, env: &Env) {
         pages::pad_control(self, m, x, env);
-        if self.is_sub_win_open == 0
+        if (env.first || self.is_sub_win_open == 0)
             && self.cancel_flag == 0
             && self.wait == 0
             && x.pad.push.bits() & x.save.cancel() != 0
@@ -559,7 +586,7 @@ fn add_item_steps(save: &SaveData, env: &Env) -> Vec<Step> {
         let msg = |k: usize| env.world.book.get(k).map(|s| encode(s)).unwrap_or_default();
         let line = |k: usize| {
             let mut l = msg(k);
-            l.extend_from_slice(format!("{:02}", r.item).as_bytes());
+            l.extend(env.number(&format!("{:02}", r.item), ""));
             Some(l)
         };
         match r.category {
@@ -634,6 +661,13 @@ fn set_char_info(x: &Ctx, env: &Env) -> Vec<CharInfo> {
     let clamp = |v: i32| if v >= 10000 { 9999 } else { v };
     let items = |base: usize| {
         let mut it = [(-1i16, -1i8, -1i8); 16];
+        // Japan's Vol. 1 copies the list as it is, gaps and all.
+        if env.first {
+            return std::array::from_fn(|j| {
+                let a = base + 4 * j;
+                (save.i16(a), save.u8(a + 2) as i8, save.u8(a + 3) as i8)
+            });
+        }
         let mut k = 0;
         for j in 0..16 {
             let a = base + 4 * j;
@@ -695,6 +729,15 @@ fn set_char_info(x: &Ctx, env: &Env) -> Vec<CharInfo> {
     for (k, id) in PLAYERS.enumerate() {
         let mut c = person(id);
         c.item = [(-1, -1, -1); 16];
+        if env.first {
+            // All of `tpcTradeList`'s row, what it asks for too.
+            let row = piney_data::tables::newgame::of(env.volume).tpc_trade.get(k);
+            for (to, i) in c.item.iter_mut().zip(row.into_iter().flatten().flatten()) {
+                *to = (i.id, i.category, i.num);
+            }
+            out.push(c);
+            continue;
+        }
         let mut n = 0;
         for j in 0..3 {
             if save.u8(0x1e7c + 3 * k + j) as i8 != 0 {

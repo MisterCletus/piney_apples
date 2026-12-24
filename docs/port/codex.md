@@ -3,7 +3,7 @@ title: piney-codex, the player's reference
 status: partial
 volumes: all
 covers: crates/piney-codex (Codex, items, keywords, enemies, members, skills, sources, trades, describe, text, spring, story), the console's items and gate, piney_data::area::field_attr, piney_data::field::skies, piney_data::dungeon::story_floors, piney_data::dungeon::random_floors, piney_data::world::grown_grunty, piney_battle::param::job_weapon, piney_battle::rules::item::stock_end, piney_battle::rules::item::npc_trade_row, piney_battle::rules::item::gift_wanted, piney_battle::rules::item::trade_rate_slot, piney_battle::rules::exp::area_entry, piney_battle::rules::restock::town_pick_limit, piney_battle::rules::spring, piney_battle::boss::fight_rows, piney_event::official::read_events, piney_data::store::disc, piney_data::store::work_image
-worklog: 624, 625, 626, 627, 628, 640
+worklog: 624, 625, 626, 627, 628, 640, 718, 748
 ---
 
 # piney-codex, the player's reference
@@ -79,20 +79,48 @@ only in its own job's category. A shop pays half the price, toward zero
 | --- | --- | --- |
 | a town's item, weapon or magic shop | `itemShopItemList`, `equipShopItemList`, `magicShopItemList`, by server | stock up to the first code of 0 or below on Infection, below 0 from Mutation (`piney_battle::rules::item::stock_end`); server n is town n (`@1489`) |
 | an area list | `ItemBoxList`, `DangerItemBoxList`, `areaItemList`, `idolItemList` by `server * 6 + element`; `SukaItemBoxList`, `idolSubItemList` by server | the positions (0-129) the item fills; `AreaItem` takes the area's item level plus the floor plus `rand() % 5` |
+| an area list of Japan's Vol. 1 | `areaItemList` by `server * 7 + element` for whatever is opened, its seventh row the story areas'; `idolItemList` by `server * 6 + element` | a story area's item level names the entry itself; elsewhere as above (`piney_battle::rules::exp::first_area_entry`, which the menus use too) |
 | a time attack idol | `timeIdolItem` | by place |
 | a new game | `playerDefaultItemList`, `playerDefaultImportantItemList` (Kite), `spcDefaultItemList` rows 1-17 | entries with a count above 0 |
 | a trade offer | `spcDefTradeList` (members 1-17, 1-20), `npcDefTradeList` | entries with a count above 0; a PC's row by `piney_battle::rules::item::npc_trade_row(volume, id)` (from Mutation on the six NPCs 181, 180, 182, 183, 121, 120 rows 48-53, MUT main 0x0017aa60), for the ids of `npcTbl` from 30 that are not trading PCs |
 | a trading PC | `tpcTradeList[id - 66]`, ids 66-79 | trade k: what it gives, then up to three items it wants; offered while the PC's first trade names an item (`InitTradeItem` sets every `tpcTradeListSW[j][k]` from trade 0) |
 | a story event | the event scripts (`piney_event`'s IR) | each `item_add` and `item_add_menu` of the volume's own events (`n / 100` its index) and the mail events (400 on), to Kite or a member, with the place its block plays (below) |
 | the Spring of Myst | `feTbl`, `f_limitTbl` | each piece it gives back for a known one, by the step of the lake's kind; the Golden and Silver Axes for any piece (below) |
+| a field, for a Grunty food | `GetFood()` by the kind of field (`piney_battle::enemy::entry::field_food`) | lies about its scenery (`WORLD::SetFood`); one food a kind (below), none with a lake for a field or on a story map |
+| a dungeon's box place, for a Grunty food | `GetFood()` by the dungeon's type (`dungeon_food`) | of 100, 10 the Golden Egg and 20 the dungeon's food; in a lake 30 the lake's (`DUNGEON::SetItemBox`) |
+| the Flag Race | `race::prizes`, `race::prizes_gone`, by server and result | from Mutation on, in the open towns with a ranch: ranks 1-3, a time less than a second behind the third (4), any other (0); once a rank's three are given, its other prize ([flag-race.md](../engine/flag-race.md)) |
+| a breeder | `BreederMenu` (`breeder::PG_GIFT`) | the Grunty Flute (15 49), when a Grunty grows into a kind the town does not have while Kite has no flute |
 
 ## What takes an item
 
 | use | table |
 | --- | --- |
 | a trading PC's trade, as one of the items it wants | `tpcTradeList` |
-| a member's wanted gift | `piney_battle::rules::item::gift_wanted`: Infection's one written in its code (member 1, item 14 10); from Mutation on the wanted gifts, members 1-20 (MUT main 0x0035f850), worth 50000 unless it is equipment the member carries or wears (`weighed_worth`) |
+| a member's wanted gift | `piney_battle::rules::item::gift_wanted`: Infection's one written in its code (member 1, item 14 10), the same in Japan's Vol. 1; from Mutation on the wanted gifts, members 1-20 (MUT main 0x0035f850), worth 50000 unless it is equipment the member carries or wears (`weighed_worth`) |
 | a Grunty's food: its six stats | `foodTbl`, key items 26 on |
+
+## The kinds of field
+
+`FieldKind` names `fieldType` for a player, after what stands in it (the
+names are the port's), with its food and the food of the dungeon under it:
+
+| type | name | food in the field | in its dungeon (type) |
+| ---: | --- | --- | --- |
+| 0 | lava field | 27 Grunt Mints | 40 Invisible Egg (2) |
+| 1 | scorched battlefield | 28 Twilight Onion | 39 Bear Cat Egg (1) |
+| 2 | cactus land | 29 Snaky Cactus | 41 Bloody Egg (3) |
+| 3 | desert | 30 Oh No Melon | 41 Bloody Egg (3) |
+| 4 | forest lake | the lake's boxes: 37 Piney Apple (8) | 40 Invisible Egg (2) |
+| 5 | snowfield | 31 Cordyceps | 39 Bear Cat Egg (1) |
+| 6 | ice field | 32 White Cherry | 39 Bear Cat Egg (1) |
+| 7 | ruined fortress | 33 Root Vegetable | 38 Immature Egg (0) |
+| 8 | red badlands | 34 La Pumpkin | 41 Bloody Egg (3) |
+| 9 | autumn wood | 35 Mushroom | 40 Invisible Egg (2) |
+| 10 | green meadow | 36 Mandragora | 38 Immature Egg (0) |
+
+The foods are key items (category 15). A story area whose dungeon has a type
+of its own (120, 66, 91, 16, 18, 21) has that type's food: the area's page
+says which.
 
 ## Keywords
 

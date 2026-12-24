@@ -40,20 +40,16 @@ pub mod trade;
 pub mod tutorial;
 pub mod useitem;
 
+use piney_data::operate;
+use piney_data::volume::Region;
+
 use crate::Request;
 use crate::ctrl::{Ctx, Flow, MenuCtrl};
 
-/// `ccEvent::CheckOperate(n, flag)` (0x001b32f0): operation `n` allowed;
-/// flag 0 records the first one asked in `operateSet`.
+/// `ccEvent::CheckOperate(n, flag)`: operation `n` allowed; flag 0 notes it
+/// in `operateSet` ([`operate::check`]).
 pub fn check_operate(x: &mut Ctx, n: i32, flag: i32) -> bool {
-    if n < 0 {
-        return true;
-    }
-    if flag == 0 && x.save.operate_set < 0 {
-        x.save.operate_set = n as i16;
-    }
-    let bit = (1i32.wrapping_shl(n as u32)) as i64 as u64;
-    !(x.save.operate != 0 && x.save.operate & bit != 0)
+    operate::check(x.texts.volume, x.save.operate, &mut x.save.operate_set, n, flag == 0)
 }
 
 /// A menu's handler, run by the task once a frame.
@@ -198,6 +194,28 @@ static BY_ID: std::sync::LazyLock<[Option<&'static MenuDef>; MENU_COUNT]> = std:
     }
     by
 });
+
+/// A sentence that shows `name` in green: `text`, the name and `tail` (its
+/// mark); in Japanese the name comes first and `text` ends the sentence.
+pub(crate) fn about(x: &Ctx, text: &[u8], name: &[u8], tail: &[u8]) -> Vec<u8> {
+    let green = &x.texts.gi_green[..];
+    match x.texts.volume.region() {
+        Region::America => [text, green, name, tail].concat(),
+        Region::Japan => [green, name, text].concat(),
+    }
+}
+
+/// The same about `n` of an item: "Give 3 <name>.", `help`'s first piece
+/// before the count. In Japanese the name comes first and the count stands
+/// between `help`'s first two pieces.
+pub(crate) fn about_some(x: &Ctx, help: &[Vec<u8>; 3], n: i32, (cat, id): (i32, i32), tail: &[u8]) -> Vec<u8> {
+    let count = piney_desktop::draw::kanji::dec2sjis(x.texts.volume, n, 16, 0);
+    let name = x.texts.items.item_name(cat, id);
+    match x.texts.volume.region() {
+        Region::America => [&help[0][..], &count, &x.texts.talk.talk.green, &name, tail].concat(),
+        Region::Japan => [&x.texts.gi_green[..], &name, &help[0], &count, &help[1]].concat(),
+    }
+}
 
 /// The handler of the menu open.
 pub fn handler(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {

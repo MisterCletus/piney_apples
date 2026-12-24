@@ -271,6 +271,9 @@ def _python_machine_class():
             elif n == "pextuw":
                 a, b = words(A), words(B)
                 v = from_words([b[2], a[2], b[3], a[3]])
+            elif n == "paddub":
+                v = int.from_bytes(bytes(min(x + y, 255) for x, y in zip(
+                    A.to_bytes(16, "little"), B.to_bytes(16, "little"))), "little")
             elif n == "pcpyld":
                 v = (B & M64) | ((A & M64) << 64)
             elif n == "pcpyud":
@@ -793,10 +796,13 @@ def morph_cases(c, scene, a, limit=3):
 # unit tests ---------------------------------------------------------------------------
 
 HAVE = os.path.exists(ELF) and (os.path.exists(DATA) or os.path.exists(ISO))
+# A loop with morphing: the flag in the towns' squares, or Aura where the
+# disc has no such flag (the Japanese Vol. 1).
+MORPHING = ("aur1body.cmp", "ANM_caurnut1") if volume.FIRST else ("xp_flag.cmp", "ANM_xpflnut0")
 CONTROLLER_CASES = [
     ("town01.cmp", "ANM_sr1fla1_a"),        # a town's flags
     ("town01.cmp", "ANM_sr1shi1_a"),        # its ship
-    ("xp_flag.cmp", "ANM_xpflnut0"),        # the square's flag, with morphing
+    MORPHING,
     ("field_d.cmp", "ANM_sfd4lak1a"),
     ("chgate.cmp", "ANM_xmgtcir2"),         # keys sharing a frame
     ("eldl.cmp", "ANM_eldlmag0"),           # keys going back to frame 0
@@ -842,11 +848,10 @@ class AnimTest(unittest.TestCase):
         self.assertGreater(counts["single-value rotations"], 10)
 
     def test_playback(self):
-        # a loop with morphing (xp_flag, the flag in the towns' squares), a
-        # play-once animation with notes, at several speeds
+        # a loop with morphing, a play-once animation with notes, at
+        # several speeds
         counts = collections.Counter()
-        for fname, anm, speed, steps in (("xp_flag.cmp", "ANM_xpflnut0", 256, 60),
-                                         ("xp_flag.cmp", "ANM_xpflnut0", 700, 30),
+        for fname, anm, speed, steps in ((*MORPHING, 256, 60), (*MORPHING, 700, 30),
                                          ("ekx1.cmp", "ANM_ekx1atc0", 100, 130)):
             c = member(fname)
             scene, off, a = find(c, anm)
@@ -880,7 +885,7 @@ class AnimTest(unittest.TestCase):
         import anim
         rng = random.Random(3)
         n = 0
-        for fname, anm in (("xp_flag.cmp", "ANM_xpflnut0"), ("ekx1.cmp", "ANM_ekx1dwn0")):
+        for fname, anm in (MORPHING, ("ekx1.cmp", "ANM_ekx1dwn0")):
             c = member(fname)
             scene, off, a = find(c, anm)
             for mph, frame, k, base, scale, tgts in morph_cases(c, scene, a):

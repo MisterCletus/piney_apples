@@ -201,6 +201,12 @@ impl Tables {
         usize::try_from(id).ok().and_then(|i| self.skills.get(i))
     }
 
+    /// The skill an `EntryAffect` names to its target (`param[1]`): `sid`,
+    /// and none (0) in Japan's Vol. 1.
+    pub fn told(&self, sid: i32) -> i16 {
+        if self.volume.first() { 0 } else { sid as i16 }
+    }
+
     /// `ccGetJobWeaponParam(job, i)`: the weapon of a job's table; none for
     /// a job outside 0-5 (the game returns a null pointer).
     pub fn job_weapon(&self, job: i32, i: i32) -> Option<&EquipParam> {
@@ -308,11 +314,11 @@ mod tests {
 
     #[test]
     fn every_volume_loads() {
-        if !Volume::ALL.into_iter().all(piney_data::store::has_tables) {
+        if !Volume::AMERICAN.into_iter().all(piney_data::store::has_tables) {
             eprintln!("skipped: no tables");
             return;
         }
-        for v in Volume::ALL {
+        for v in Volume::PLAYED {
             let t = Tables::of(v);
             assert_eq!(t.debuff_table_index.len(), t.chars.len());
             assert_eq!(t.buff_table_index.len(), t.chars.len());

@@ -10,7 +10,7 @@
 use piney_data::le::Le;
 use piney_data::save::{SaveData, by_id};
 use piney_data::tables::newgame::{ItemList, NewGame, SpcParamData};
-use piney_data::volume::Volume;
+use piney_data::volume::{Game, Revision, Volume};
 
 /// Entries of each trade list.
 pub const TRADE_ITEMS: usize = 16;
@@ -33,11 +33,11 @@ pub const PARODY_LEVEL: i16 = 20;
 
 /// Kite's level in a Parody game, by `volumeNum`.
 pub fn parody_level(volume: Volume) -> i16 {
-    match volume {
-        Volume::Inf => PARODY_LEVEL,
-        Volume::Mut => 50,
-        Volume::Out => 70,
-        Volume::Qua => 90,
+    match volume.game() {
+        Game::Infection => PARODY_LEVEL,
+        Game::Mutation => 50,
+        Game::Outbreak => 70,
+        Game::Quarantine => 90,
     }
 }
 
@@ -49,17 +49,17 @@ pub const DEFAULT_WORDS: [(usize, u32); 2] = [(0x5248, 0xfff0_0000), (0x524c, 0x
 /// on `volumeNum`): the bits it ORs into `wordList` for each volume, found
 /// by running it in eemu with `volumeNum` 1-4.
 pub fn default_words(volume: Volume) -> &'static [(usize, u32)] {
-    match volume {
-        Volume::Inf => &DEFAULT_WORDS,
-        Volume::Mut => &[(0x5248, 0xfff0_0000), (0x524c, 0x003d_fffb), (0x5250, 0x9fff_1ffe), (0x5254, 0x0000_00ff)],
-        Volume::Out => &[
+    match volume.game() {
+        Game::Infection => &DEFAULT_WORDS,
+        Game::Mutation => &[(0x5248, 0xfff0_0000), (0x524c, 0x003d_fffb), (0x5250, 0x9fff_1ffe), (0x5254, 0x0000_00ff)],
+        Game::Outbreak => &[
             (0x5248, 0xfff0_0000),
             (0x524c, 0x003d_fffb),
             (0x5250, 0xdfff_1ffe),
             (0x5254, 0xefff_e0ff),
             (0x5258, 0x000f_f1ff),
         ],
-        Volume::Qua => &[
+        Game::Quarantine => &[
             (0x5240, 0x0001_0000),
             (0x5248, 0xfff0_0000),
             (0x524c, 0x003d_fffb),
@@ -94,17 +94,17 @@ enum Extra {
 /// 62 and 63 cleared, two more each of 0-8 and five more of 26-41 (QUA).
 fn new_game_extras(volume: Volume) -> Vec<Extra> {
     let mut out = Vec::new();
-    if volume == Volume::Inf {
+    if !volume.later() {
         return out;
     }
     out.push(Extra::Item(5, 1));
-    if volume == Volume::Mut {
+    if volume.revision() < Revision::Out {
         return out;
     }
     out.push(Extra::Item(70, 1));
     out.extend((0..6).map(|id| Extra::Item(id, 2)));
     out.extend((26..42).map(|id| Extra::Item(id, 5)));
-    if volume == Volume::Out {
+    if volume.revision() < Revision::Qua {
         return out;
     }
     out.push(Extra::Item(285, 1));
@@ -184,9 +184,11 @@ pub struct NameLists {
 
 /// `ccSaveData::NewGame(sw)` on `save`, which lives at EE address `save_va`
 /// (only stored, as character 0's name pointer). A Parody game is the
-/// save's own `parodyFlag` (+0x842b), as the game reads it.
+/// save's own `parodyFlag` (+0x842b), as the game reads it. Japan's Vol. 1
+/// has no `sw`: each call is a whole new game.
 pub fn new_game(save: &mut SaveData, sw: i32, tables: &NewGameTables, save_va: u32) -> NameLists {
     let mut names = NameLists::default();
+    let whole = sw == 0 || tables.volume == Volume::InfJp;
     let parody = save.u8(offset::PARODY_FLAG) != 0;
     let b = save.record_mut();
     for (i, c) in tables.t.chars.iter().enumerate() {
@@ -205,7 +207,7 @@ pub fn new_game(save: &mut SaveData, sw: i32, tables: &NewGameTables, save_va: u
         let ccs_va = tables.t.ccs_name_list + (CCS_NAME_SIZE * i) as u32;
         names.ccs.push(copied(c.base.ccsname, CCS_NAME_COPY));
         b[p + 4..p + 8].copy_from_slice(&ccs_va.to_le_bytes());
-        if sw == 0 && i == 0 && parody {
+        if whole && i == 0 && parody {
             b[p + 0x0e..p + 0x10].copy_from_slice(&parody_level(tables.volume).to_le_bytes());
         }
     }
@@ -217,7 +219,7 @@ pub fn new_game(save: &mut SaveData, sw: i32, tables: &NewGameTables, save_va: u
         b[at..at + 4].copy_from_slice(&v.to_le_bytes());
     }
     init_trade_item(b, tables);
-    if sw == 0 {
+    if whole {
         for e in new_game_extras(tables.volume) {
             match e {
                 Extra::Item(id, num) => {
@@ -321,9 +323,11 @@ const EMPTY_ITEM: ItemList = ItemList { id: -1, category: -1, num: 0 };
 /// 0's at the save, `save_va`), the `ccsNameList` names copied from `charTbl`
 /// again, `velocity` (+0xd4) from `charTbl`, and `SetDefaultWord`; the names
 /// in `spcNameList` are not touched. Outside the save it also sets the camera
-/// type, vibration, display offset and sound environment.
+/// type, vibration, display offset and sound environment. Japan's Vol. 1
+/// (INFJ main 0x00172f50) sets only the pointers and names.
 pub fn load_game(save: &mut SaveData, tables: &NewGameTables, save_va: u32) -> NameLists {
     let mut names = NameLists::default();
+    let first = tables.volume == Volume::InfJp;
     let b = save.record_mut();
     for (i, c) in tables.t.chars.iter().enumerate() {
         let p = by_id::spc_param(i);
@@ -332,9 +336,12 @@ pub fn load_game(save: &mut SaveData, tables: &NewGameTables, save_va: u32) -> N
         names.ccs.push(copied(c.base.ccsname, CCS_NAME_COPY));
         let ccs_va = tables.t.ccs_name_list + (CCS_NAME_SIZE * i) as u32;
         b[p + 4..p + 8].copy_from_slice(&ccs_va.to_le_bytes());
-        b[p + offset::VELOCITY..p + offset::VELOCITY + 4].copy_from_slice(&c.velocity.to_le_bytes());
+        if !first {
+            b[p + offset::VELOCITY..p + offset::VELOCITY + 4].copy_from_slice(&c.velocity.to_le_bytes());
+        }
     }
-    for &(at, bits) in default_words(tables.volume) {
+    let words = if first { &[] } else { default_words(tables.volume) };
+    for &(at, bits) in words {
         let v = b.read_le::<u32>(at) | bits;
         b[at..at + 4].copy_from_slice(&v.to_le_bytes());
     }

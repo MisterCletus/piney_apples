@@ -18,6 +18,8 @@ use piney_fieldui::talk::{Speaker, TalkTarget};
 use piney_fieldui::{CharInfo, FieldUi, World};
 use piney_input::{Buttons, Pad};
 
+use super::confirm;
+
 /// Oborozukiyo's and Nijukata's `npcTbl` rows.
 const OBOROZUKIYO: i32 = 61;
 const NIJUKATA: i32 = 51;
@@ -99,7 +101,8 @@ impl Run {
     /// the record of each box, in order.
     fn talk(&mut self) -> Vec<u32> {
         let mut boxes = Vec::new();
-        self.press(Buttons::CROSS, 12);
+        let ok = confirm(self.ui.texts().volume);
+        self.press(ok, 12);
         for _ in 0..8 {
             if self.ui.menu_type() != 47 {
                 break;
@@ -108,7 +111,7 @@ impl Run {
             if boxes.last() != Some(&rec) {
                 boxes.push(rec);
             }
-            self.press(Buttons::CROSS, 12);
+            self.press(ok, 12);
         }
         assert_eq!(self.ui.menu_type(), 22, "the list after Talk");
         self.press(Buttons::NONE, 12);
@@ -127,7 +130,7 @@ fn is_line(ui: &FieldUi, volume: Volume, rec: u32) -> bool {
 /// of Mutation's 36 walking PCs had a box of `errorData` (152 boxes).
 #[test]
 fn every_walking_pcs_every_box_is_a_line_on_every_volume() {
-    for volume in Volume::ALL {
+    for volume in Volume::PLAYED {
         let Some(disc) = open(volume) else { continue };
         let mut r = Run::new(disc);
         let rows: Vec<i32> = battle::of(volume)

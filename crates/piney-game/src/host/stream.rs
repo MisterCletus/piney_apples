@@ -256,7 +256,7 @@ impl StreamPlayer {
         let save = &state.save;
         let mut disc = crate::open_disc(iso).map_err(|e| format!("{}: {e}", iso.display()))?;
         let volume = disc.volume().map_err(|e| format!("{}: {e}", iso.display()))?;
-        let num = piney_stream::table::gate_stream(volume);
+        let num = piney_data::streams::gate(volume);
         let err = |e: piney_data::Error| format!("stream {num} (the gate hack): {e}");
         let opts = options(save, state.voice, false);
         let rand = &mut state.main.gens.rand;
@@ -432,26 +432,27 @@ pub(crate) mod tests {
     /// `cover_stream` (#61: 112 on Infection, 118 later).
     #[test]
     fn every_hash_object_resolves_where_its_stream_plays() {
-        for v in Volume::ALL {
+        for v in Volume::PLAYED {
             let Some(iso) = work_iso(v) else { continue };
             let mut disc = crate::open_disc(&iso).unwrap();
             let data = Archive::new(disc.read_path("DATA/DATA.BIN").unwrap()).unwrap();
             let mut on_disc = |n: usize| {
-                let def = piney_stream::table::Def::read(v, n, false).unwrap();
+                let def = piney_stream::table::Def::read(v, n, Default::default()).unwrap();
                 def.archive().is_some_and(|a| disc.find(a).is_ok())
             };
             let movies = piney_desktop::content::streams(v).into_iter().map(|m| m.str_num as usize);
             let drains = piney_fieldui::menus::drain::movies(v).into_iter().map(|n| n as usize);
-            let menu = (v == Volume::Inf).then_some(20);
-            let first = piney_data::tables::book::of(v).cover_stream as usize;
+            let menu = (!v.later()).then_some(20);
+            let covers = piney_data::streams::book_covers(v);
+            let first = covers.start;
             let cases: Vec<(FileList, usize)> = movies
                 .map(|n| (FileList::Desktop, n))
                 .chain(drains.chain(menu).map(|n| (FileList::Field, n)))
                 .filter(|&(_, n)| on_disc(n))
-                .chain((first..first + 8).map(|n| (FileList::Town, n)))
+                .chain(covers.map(|n| (FileList::Town, n)))
                 .collect();
             for &(list, num) in &cases {
-                let def = piney_stream::table::Def::read(v, num, false).unwrap();
+                let def = piney_stream::table::Def::read(v, num, Default::default()).unwrap();
                 if list == FileList::Town {
                     let book = num - first + 1;
                     assert_eq!(def.header.name.trim_end_matches('E'), format!("str880{book}"), "{v:?} book {book}");
@@ -476,7 +477,7 @@ pub(crate) mod tests {
                     "{v:?} stream {n}"
                 );
             }
-            if v == Volume::Inf {
+            if !v.later() {
                 assert_eq!(cases.len(), 18 + 5 + 8);
                 assert!(!unresolved(&mut disc, &data, 18, FileList::Town).is_empty());
             }

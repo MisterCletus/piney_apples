@@ -4,8 +4,10 @@
 
 use std::fmt;
 
+use piney_battle::rules::item::item_useful;
 use piney_data::tables::battle::Battle;
 use piney_data::tables::types as gt;
+use piney_data::volume::Volume;
 
 use crate::text::{self, Text};
 use crate::{Element, elements};
@@ -147,6 +149,12 @@ impl ItemId {
     /// A `ccItemList` entry's, None for an empty one.
     pub fn of_list(l: &gt::ItemList) -> Option<ItemId> {
         Some(ItemId { category: Category::from_number(i32::from(l.category))?, id: u16::try_from(l.id).ok()? })
+    }
+
+    /// The key item a Grunty food's gimmick row gives (`FoodMenu`: rows
+    /// 22-37 are items 26-41).
+    pub fn of_food(row: i32) -> ItemId {
+        ItemId { category: Category::Item(Kind::Key), id: (row + 4) as u16 }
     }
 
     /// The console line that gives one to Kite.
@@ -336,8 +344,8 @@ impl Item {
         }
     }
 
-    fn consumable(id: ItemId, i: &gt::ItemParam) -> Item {
-        let usable = match piney_battle::rules::item::item_useful(i32::from(id.category.number()), i32::from(id.id)) {
+    fn consumable(volume: Volume, id: ItemId, i: &gt::ItemParam) -> Item {
+        let usable = match item_useful(volume, i32::from(id.category.number()), i32::from(id.id)) {
             1 => Usable::OnATarget,
             2 => Usable::AtOnce,
             _ => Usable::Never,
@@ -353,7 +361,7 @@ impl Item {
 }
 
 /// Every row of the sixteen categories, in the console's order.
-pub(crate) fn all(b: &Battle) -> Vec<Item> {
+pub(crate) fn all(volume: Volume, b: &Battle) -> Vec<Item> {
     let equip: [&[gt::EquipmentParam]; 10] =
         [b.weapon1, b.weapon2, b.weapon3, b.weapon4, b.weapon5, b.weapon6, b.head, b.body, b.arm, b.leg];
     let items: [&[gt::ItemParam]; 6] = [b.item_r, b.item_d, b.item_u, b.item_x, b.item_t, b.item_e];
@@ -365,7 +373,7 @@ pub(crate) fn all(b: &Battle) -> Vec<Item> {
     let items = items
         .into_iter()
         .enumerate()
-        .flat_map(|(c, t)| t.iter().enumerate().map(move |(k, i)| Item::consumable(id(c + 10, k), i)));
+        .flat_map(|(c, t)| t.iter().enumerate().map(move |(k, i)| Item::consumable(volume, id(c + 10, k), i)));
     equip.chain(items).collect()
 }
 

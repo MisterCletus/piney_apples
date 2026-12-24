@@ -15,15 +15,20 @@ pub(super) struct Title {
 }
 
 impl Session {
-    /// The boot and the title: a fresh save, the event task started, and
-    /// `ccSetupDemo`'s title - with its logos on the first boot only.
-    pub(super) fn boot_title(&self, first_boot: bool) -> Result<Stage, String> {
+    /// The boot and the title: a fresh save, or after a soft reset the one
+    /// `held` with its options kept; the event task started; and
+    /// `ccSetupDemo`'s title, with its logos on the first boot only.
+    pub(super) fn boot_title(&self, held: Option<&SaveState>) -> Result<Stage, String> {
         let mut disc = crate::open_disc(&self.env.iso).map_err(|e| format!("{}: {e}", self.env.iso.display()))?;
         let text = InitText::from_disc(&mut disc).map_err(|e| format!("ccSaveData::Init: {e}"))?;
         let mut state = SaveState::fresh_with(&text);
+        if let Some(h) = held {
+            state.save = h.save.clone();
+            state.save.soft_reset(&text);
+        }
         // The options kept across the parts, over the new save's.
         if let Some(s) = self.settings_path.as_deref().and_then(crate::settings::Settings::load) {
-            s.apply(&mut state.save);
+            s.apply(&mut state.save, self.env.volume);
         }
         // ccThMother's ccStartEvent writes the save with or without the
         // event task kept (`--no-events`).
@@ -35,6 +40,7 @@ impl Session {
             Some(dir) => Box::new(FilesCard::slot1(disc.volume().map_err(|e| e.to_string())?, dir.clone())),
             None => Box::new(NoCard),
         };
+        let first_boot = held.is_none();
         let logos_played = if first_boot { self.logos_played } else { 0 };
         let config = Config { save: state.save.clone(), first_boot, card, logos_played, ..Config::default() };
         let demo = Demo::new(&mut disc, &self.env.archive.clone(), config).map_err(|e| format!("title: {e}"))?;
@@ -54,7 +60,7 @@ impl Session {
         use piney_demo::pause::{self, Pause};
         let plugged = !pad.unplugged;
         let push = pad.push.bits();
-        let starts = pause::starts(self.stage_playing(), self.pause_flag, plugged);
+        let starts = pause::starts(self.env.volume, self.stage_playing(), self.pause_flag, plugged);
         let f = match self.pause.as_mut() {
             Some(p) => p.frame(plugged, push),
             None if starts => {
@@ -100,7 +106,7 @@ impl Session {
                     return None;
                 }
             };
-            let font = match piney_demo::pause::font(&self.env.archive) {
+            let font = match piney_demo::pause::font_sprite(&self.env.archive) {
                 Ok(f) => f,
                 Err(e) => {
                     tracing::warn!("the pause's font: {e}");

@@ -8,6 +8,7 @@
 
 use crate::ee::{self, F, ONE, V4};
 use crate::hit::{self, Hits};
+use piney_data::volume::Revision;
 
 /// `ccAI::gRotSp` as the constructor and `ManualMode` leave it: a quarter of
 /// the way a frame (`ccGetDircChg`'s `16 d / 64`).
@@ -211,8 +212,9 @@ impl SpcRef<'_> {
     /// itself); bit 0 standing (act 2, the body on the character list when
     /// alive); bit 1 out of sight (act 14, `transferLag` 0, transparency
     /// and `cloak` 0, the body off the list); bit 3 arriving (act 13,
-    /// `transferLag` 1, the same).
+    /// `transferLag` 1, the same). Japan's Vol. 1 leaves the list alone.
     pub fn set_boot_status(&mut self, cmd: i32, hits: &mut Hits) {
+        let lists = hits.volume.revision() != Revision::InfJp;
         if cmd & 4 != 0 {
             let dirc = *self.dirc;
             if let Some(ai) = self.ai.as_deref_mut() {
@@ -221,7 +223,7 @@ impl SpcRef<'_> {
         }
         if cmd & 1 != 0 {
             *self.act = 2;
-            if *self.dead == 0 {
+            if *self.dead == 0 && lists {
                 self.hit_enable(hits);
             }
         }
@@ -230,14 +232,18 @@ impl SpcRef<'_> {
             *self.transfer_lag = 0;
             *self.transparency = 0;
             *self.cloak = 0;
-            self.hit_disable(hits);
+            if lists {
+                self.hit_disable(hits);
+            }
         }
         if cmd & 8 != 0 {
             *self.act = 13;
             *self.transfer_lag = 1;
             *self.transparency = 0;
             *self.cloak = 0;
-            self.hit_disable(hits);
+            if lists {
+                self.hit_disable(hits);
+            }
         }
     }
 
@@ -297,13 +303,14 @@ impl SpcRef<'_> {
 
     /// `ccSpcChar::TransferOut` (0x0059ea80): leaving through the gate
     /// effect. Shown (`dispSW`) and not faded out: `ConditionAdjustment`
-    /// (0x0059ec70: nothing for the living; its handling of the dead is not
-    /// ported), act 12 - keeping the animation when it stood in act 2 or 4 -
-    /// `anmFlag` and `actCnt` 0, not moving, the body off the list. Off the
-    /// command list unless in manual mode.
+    /// ([`crate::combat::spc::adjust_leaving`], the caller's), act 12 -
+    /// keeping the animation when it stood in act 2 or 4, a ghost only on
+    /// Japan's first two - `anmFlag` and `actCnt` 0, not moving, the body
+    /// off the list. Off the command list unless in manual mode.
     pub fn transfer_out(&mut self, hits: &mut Hits) {
         if *self.disp && !ee::eq(*self.cloak, 0) {
-            *self.act_old = if *self.dead == 4 || !matches!(*self.act, 2 | 4) { -1 } else { 12 };
+            let ghost = *self.dead == 4 && hits.volume.revision() >= Revision::Inf;
+            *self.act_old = if ghost || !matches!(*self.act, 2 | 4) { -1 } else { 12 };
             *self.act = 12;
             *self.anm_flag = 0;
             *self.act_cnt = 0;

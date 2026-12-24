@@ -71,7 +71,8 @@ const R_V0: u32 = 2;
 const R_S0: u32 = 16;
 
 /// Story areas with a dungeon type of their own, and the same on the
-/// random path (tools/dungeon.py's FIXED_TYPES, PLAIN_FIXED_TYPES).
+/// random path (tools/dungeon.py's FIXED_TYPES, PLAIN_FIXED_TYPES). Japan's
+/// Vol. 1, the one without a save flag, has no area 120, the first.
 const FIXED_TYPES: [(i32, u8); 6] = [(120, 3), (66, 5), (91, 7), (16, 7), (18, 4), (21, 6)];
 const PLAIN_FIXED_TYPES: [(i32, u8); 6] = [(120, 3), (66, 1), (91, 3), (16, 3), (18, 0), (21, 2)];
 
@@ -166,6 +167,10 @@ fn room_tables(p: &Program) -> Result<(Vec<RoomTable>, Vec<[u32; 10]>), String> 
             let jt = (i + 1..i + 8).find_map(|j| c.addrs.get(&j)).ok_or("MakeFloor: a switch without its table")?;
             jumps.push(*jt);
         }
+    }
+    // Japanese Vol. 1 has one set of large rooms.
+    if let [_, _, large] = jumps[..] {
+        jumps.push(large);
     }
     if jumps.len() != 4 {
         return Err(format!("MakeFloor: {} room-table jump tables, expected 4", jumps.len()));
@@ -339,8 +344,8 @@ fn edit_floors(p: &Program) -> Result<(u32, BTreeMap<i32, u32>), String> {
 /// byte at saveData+0x6772 inside the story areas' cases and takes the "E"
 /// type like EVENTAREA_INFO.flag 3 (`None` bit). Mutation on read bit 62 of
 /// the u64 at saveData+0x5ec8 before the story areas' cases and, when set,
-/// give a story area a random area's type. (offset, bit).
-fn save_flag(p: &Program) -> Result<(u32, Option<u32>), String> {
+/// give a story area a random area's type. Japanese Vol. 1 reads no save.
+fn save_flag(p: &Program) -> Result<SaveFlag, String> {
     let c = Code::new(p, "SetDungeonTypeFromField__9WORLD_MANFv")?;
     let save = sym(p, "saveData")?;
     let info = sym(p, "eventAreaInfo")?;
@@ -351,18 +356,19 @@ fn save_flag(p: &Program) -> Result<(u32, Option<u32>), String> {
         if op == OP_LW && c.addrs.get(&i) == Some(&save) {
             base.push(rt);
         } else if matches!(op, 0x20 | 0x24) && base.contains(&rs) {
-            return Ok((imm, None));
+            return Ok(SaveFlag::ETypes { offset: imm });
         } else if op == 0x37 && base.contains(&rs) {
             for j in i + 1..(i + 6).min(c.words.len() - 1) {
                 let (w2, w3) = (c.words[j], c.words[j + 1]);
                 // lui; dsll32
                 if w2 >> 26 == 0x0F && w3 & 0xFFE0_003F == 0x0000_003C {
-                    return Ok((imm, Some(48 + (32 - (w2 & 0xFFFF).leading_zeros()) - 1)));
+                    let bit = 48 + (32 - (w2 & 0xFFFF).leading_zeros()) - 1;
+                    return Ok(SaveFlag::RandomPath { offset: imm, bit });
                 }
             }
         }
     }
-    Err("SetDungeonTypeFromField: no save flag".into())
+    if base.is_empty() { Ok(SaveFlag::None) } else { Err("SetDungeonTypeFromField: no save flag".into()) }
 }
 
 /// tools/dungeon.py's model of WORLD_MAN::SetDungeonTypeFromField:
@@ -677,8 +683,8 @@ pub fn bytes(cx: &Gen, v: Volume) -> Result<Vec<u8>, String> {
     }
 
     // The dungeon-type rule.
-    let (offset, bit) = save_flag(p)?;
-    let plain = bit.is_some();
+    let save_flag = save_flag(p)?;
+    let plain = matches!(save_flag, SaveFlag::RandomPath { .. });
     // a story area without a type of its own
     let story = (1..).find(|e| !FIXED_TYPES.iter().any(|&(f, _)| f == *e)).unwrap();
     let [random, story, story_e] = [(0, 0), (story, 0), (story, 3)]
@@ -687,12 +693,9 @@ pub fn bytes(cx: &Gen, v: Volume) -> Result<Vec<u8>, String> {
         random,
         story,
         story_e,
-        fixed: &FIXED_TYPES,
+        fixed: if matches!(save_flag, SaveFlag::None) { &FIXED_TYPES[1..] } else { &FIXED_TYPES },
         plain_fixed: if plain { &PLAIN_FIXED_TYPES } else { &[] },
-        save_flag: match bit {
-            Some(bit) => SaveFlag::RandomPath { offset, bit },
-            None => SaveFlag::ETypes { offset },
-        },
+        save_flag,
     };
 
     // EditDungeon: the row arrays, each once, then the entries by index.
@@ -837,7 +840,7 @@ pub fn bytes(cx: &Gen, v: Volume) -> Result<Vec<u8>, String> {
     let tex_clut = rows.try_into().map_err(|_| format!("{n} tex/clut servers, the port's type 5"))?;
 
     let file = TablesFile {
-        volume: p.u32(sym(p, "volumeNum")?)?,
+        volume: super::numbered(v, p.u32(sym(p, "volumeNum")?)?)?,
         room_tables: keep_rows(room_tables),
         rooms,
         symroom: text_array(&symroom, "symroom")?,

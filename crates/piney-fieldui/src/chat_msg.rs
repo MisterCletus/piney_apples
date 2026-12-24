@@ -6,6 +6,7 @@
 //! moves an overlapping balloon up until it meets none. The steps are in
 //! docs/engine/field-ui.md (the chat balloons).
 
+use piney_data::volume::Volume;
 use piney_desktop::draw::kanji::{Fonts, Kt, Names, str_width};
 
 use crate::Request;
@@ -64,16 +65,10 @@ pub struct ChatMsg {
     pub window: Spr,
 }
 
-impl Default for ChatMsg {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl ChatMsg {
     /// `ccChatMsg::ccChatMsg` (0x001a6160).
-    pub fn new() -> Self {
-        let mut window = Spr::new(Obj::ChatWindow, 48);
+    pub fn new(volume: Volume) -> Self {
+        let mut window = Spr::new(volume, Obj::ChatWindow, 48);
         window.su = 14;
         window.sv = 16;
         window.wu = 0;
@@ -155,7 +150,7 @@ impl ChatMsg {
                 dy: y as f32,
                 rgba,
                 count: -1,
-                kt: 0,
+                kt: Kt::SmallProportional,
             });
         }
         let packets = self.window.take();
@@ -225,11 +220,11 @@ mod tests {
 
     #[test]
     fn a_balloon_lasts_two_seconds_and_fades() {
-        if !piney_data::volume::Volume::ALL.into_iter().all(piney_data::store::has_tables) {
+        if !piney_data::volume::Volume::AMERICAN.into_iter().all(piney_data::store::has_tables) {
             eprintln!("skipped: no tables");
             return;
         }
-        let mut c = ChatMsg::new();
+        let mut c = ChatMsg::new(Volume::Inf);
         c.open(5, b"Hi!", &fonts(), &Names::default());
         assert_eq!(c.slots[0].cf, CHAT_FRAMES);
         let at = [ChatAt { who: 5, listed: true, at: Some((200, 100)) }];
@@ -244,11 +239,11 @@ mod tests {
 
     #[test]
     fn overlapping_balloons_stack() {
-        if !piney_data::volume::Volume::ALL.into_iter().all(piney_data::store::has_tables) {
+        if !piney_data::volume::Volume::AMERICAN.into_iter().all(piney_data::store::has_tables) {
             eprintln!("skipped: no tables");
             return;
         }
-        let mut c = ChatMsg::new();
+        let mut c = ChatMsg::new(Volume::Inf);
         c.open(1, b"one", &fonts(), &Names::default());
         c.open(2, b"two", &fonts(), &Names::default());
         let at = [

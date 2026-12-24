@@ -118,6 +118,26 @@ pub struct AfterImageParams {
 }
 
 impl AfterImageParams {
+    /// The blend `ccBoss::InitAfterImage` leaves for the images
+    /// (`SetBlendTypeAfterImage(1)`, +0x292f8): added light, no depth
+    /// written. Macha alone turns it off, but for her chase.
+    pub const ADDED: u8 = 1;
+
+    /// The `m_eai` of Skeith, Magus and Fidchell: no colour, transparency 1
+    /// by -1/20, no scale (`ENTRYAFTERIMAGE_T`'s own constructor clears
+    /// `ss`, `es` and `scaleTime`).
+    pub const PLAIN: AfterImageParams = AfterImageParams {
+        color: u32::MAX,
+        color_alpha: 0x42c8_0000,
+        color_spd: 0,
+        max_frame: 0x41a0_0000,
+        transparency: 0x3f80_0000,
+        trans_spd: 0xbd4c_cccd,
+        ss: [0, 0, 0, 0x3f80_0000],
+        es: [0, 0, 0, 0x3f80_0000],
+        scale_time: 0,
+    };
+
     /// `ccBossAfterImageManager::EntryAfterImageAnm`'s own, for a null
     /// param (OUT gcmn 0x0046c7b8): colour 0x00505000 at 100, transparency
     /// 1 by -1/80, `maxFrame` 40, `ss` and `es` (0, 0, 0, 1), no scale.
@@ -589,8 +609,13 @@ impl WavePlace {
 /// What the rules ask of the rest of the game, in order.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Out {
-    /// `EntryAfterImage(&m_eai)`: an after-image of the boss's pose.
-    AfterImage,
+    /// `EntryAfterImage(&t)`: an after-image of the boss's pose in the
+    /// params its code passes ([`AfterImageParams::ENTRY`] for null), under
+    /// the manager's blend ([`AfterImageParams::ADDED`]).
+    AfterImage {
+        params: AfterImageParams,
+        blend: u8,
+    },
     /// `m_anmw.SetMatrix_PosRotZYX(pos, dirc)` and `DrawParts(m_anmw, 0)`:
     /// the wave (`xeffect`'s `ANM_xx11wave`, posed as [`Output::wave`])
     /// drawn at the boss this frame, on objLayer.
@@ -803,9 +828,6 @@ pub enum Out {
     /// `ccMenu` +0x238 `dummyTarget` (Quarantine's): the target whose HP
     /// the gauge shows.
     DummyTarget(Option<usize>),
-    /// `EntryAfterImage(&t)`: an after-image of the boss's pose in its own
-    /// params (Macha's white ones).
-    AfterImageWith(AfterImageParams),
     /// A `ccOmniLight` in the characters' group while Some (Macha's light
     /// ball's).
     Light(Option<crate::gimmick::prim::OmniLight>),
@@ -1156,6 +1178,11 @@ pub struct FadeView {
 }
 
 impl<'a> Cx<'a> {
+    /// `EntryAfterImage(&params)` under the blend every boss starts with.
+    pub fn after_image(&mut self, params: AfterImageParams) {
+        self.out(Out::AfterImage { params, blend: AfterImageParams::ADDED });
+    }
+
     fn out(&mut self, o: impl Into<Out>) {
         let o = o.into();
         if matches!(o, Out::Se3d { .. } | Out::Se3dNote { .. } | Out::SeLoop { op: LoopOp::On(_), .. }) {
@@ -1239,14 +1266,42 @@ impl<'a> Cx<'a> {
         }
     }
 
-    /// `ccMenu`'s cursor off (or back on).
-    fn cursor(&mut self, on: bool) {
-        self.out(Out::CursorOff(on));
+    /// Japan's Vol. 1.
+    fn first(&self) -> bool {
+        self.volume().first()
     }
 
-    /// The cinema's bars off.
+    /// `ccMenu`'s cursor off (or back on); Japan's Vol. 1 leaves it.
+    fn cursor(&mut self, on: bool) {
+        if !self.first() {
+            self.out(Out::CursorOff(on));
+        }
+    }
+
+    /// The cinema's bars on over skill `n`'s name, and off. Japan's Vol. 1
+    /// has no cinema.
+    fn cinema(&mut self, n: i32) {
+        if !self.first() {
+            self.out(Out::Cinema(Some(n)));
+        }
+    }
+
     fn cinema_off(&mut self) {
-        self.out(Out::Cinema(None));
+        if !self.first() {
+            self.out(Out::Cinema(None));
+        }
+    }
+
+    /// A drained boss: a tenth of `mhp` left to it, its protect gone.
+    fn drain_boss(&mut self, mhp: i16) {
+        let v = (i32::from(mhp) / 10) as i16;
+        let ch = &mut self.scene.chars[self.me];
+        ch.hp = v;
+        ch.max_hp = v;
+        if let Some(p) = self.scene.param_mut(self.me) {
+            p.pp = -1;
+            p.pp_count = 0;
+        }
     }
 
     /// `ccCheckTarget(t)` and not dead.
@@ -1379,9 +1434,10 @@ impl BossBase {
     pub(crate) fn cam_main(&mut self, cx: &mut Cx) {
         let (Some(c), true, Some(p)) = (self.cam.as_mut(), self.cam_sw, cx.world.player) else { return };
         let (player, at) = (cx.scene.chars[p].pos, cx.scene.chars[cx.me].pos);
+        let heading = c.heading(player, at, |p| w2p(cx, p));
         let mut k = cx.camera();
         let scheme = k.scheme;
-        c.cam_main(&mut k.list, scheme, &cx.env.pad, player, at);
+        c.cam_main(&mut k.list, scheme, &cx.env.pad, player, at, heading);
     }
 
     /// `bossCam->SetMode(mode, 0, 0, 0)` (MUT gcmn 0x00475ae0).
@@ -1548,6 +1604,8 @@ impl BossBase {
             }
             _ => {}
         }
+        // Japan's Vol. 1 has no 8 to 11: its 8, 9 and 10 are 12, 13, 14.
+        let ty = if cx.first() && ty >= 8 { ty + 4 } else { ty };
         // Types 2-14 compare the members alive (jump table @2063, INF
         // gcmn 0x006aa3d0): `a0` the most, `v1` the least of HP (2, 3),
         // `real`'s physical attack (4, 5) and defence (6, 7), magic attack
@@ -1711,16 +1769,27 @@ impl BossBase {
         }
     }
 
-    fn lock_player(&mut self, cx: &Cx, chat_except: bool) {
+    /// `ccBoss::LockPlayer(chatExcept)`: the menus' forbid is asked for,
+    /// and set once no menu is open ([`Self::lock_party`]); Japan's Vol. 1
+    /// sets it here.
+    fn lock_player(&mut self, cx: &mut Cx, chat_except: bool) {
         self.menu_forbid = i32::from(cx.env.menu_forbid);
         self.lock_player = 1;
-        self.reserve_forbid_menu = 1;
-        self.reserve_forbid_chat_except = i32::from(chat_except);
+        if cx.first() {
+            cx.out(Out::MenuForbid { on: true, chat_except });
+        } else {
+            self.reserve_forbid_menu = 1;
+            self.reserve_forbid_chat_except = i32::from(chat_except);
+        }
     }
 
-    fn unlock_player(&mut self) {
+    fn unlock_player(&mut self, cx: &mut Cx) {
         self.lock_player = 0;
-        self.reserve_forbid_menu = -1;
+        if cx.first() {
+            cx.out(Out::MenuForbid { on: false, chat_except: false });
+        } else {
+            self.reserve_forbid_menu = -1;
+        }
     }
 
     fn spd_up(&mut self, ms: F, rate: F) {
@@ -1990,14 +2059,17 @@ impl BossBase {
     }
 
     /// `ccBoss::Affect` with the class's `ChangeAction` (`ca`), which it
-    /// calls through the vtable.
+    /// calls through the vtable. On Japan's Vol. 1 there is no 21: a drain
+    /// (13) takes the HP and the protect itself; and a hit counts whatever
+    /// became of the party.
     pub(crate) fn base_affect_with(&mut self, cx: &mut Cx, ca: &mut dyn FnMut(&mut BossBase, &mut Cx, i16, i16, bool)) {
         let me = cx.me;
         let (t, p0, person) = {
             let a = &cx.scene.chars[me].affect;
             (a.ty, a.param[0], a.person)
         };
-        if t != 21 && (self.act_forbid == 2 || self.lock_player != 0) {
+        let first = cx.first();
+        if (first || t != 21) && (self.act_forbid == 2 || self.lock_player != 0) {
             return;
         }
         let hp = cx.scene.chars[me].hp;
@@ -2005,26 +2077,20 @@ impl BossBase {
         match t {
             6 => self.stop = 0,
             5 => self.stop = 1,
-            21 => {
-                let v = (i32::from(mhp) / 10) as i16;
-                let ch = &mut cx.scene.chars[me];
-                ch.hp = v;
-                ch.max_hp = v;
-                if let Some(p) = cx.scene.param_mut(me) {
-                    p.pp = -1;
-                    p.pp_count = 0;
-                }
-            }
+            21 if !first => cx.drain_boss(mhp),
             13 => {
                 ca(self, cx, act::EPITAPH, 2, true);
                 cx.scene.chars[me].affect.ty = 0;
+                if first {
+                    cx.drain_boss(mhp);
+                }
             }
             7 | 9 => {
                 cx.out(Out::FlyFont { kind: 20, n: i32::from(p0) });
                 cx.scene.chars[me].hp = heal_hp(hp, p0, mhp);
             }
             1 | 3 => {
-                if cx.annihilated() || cx.game_over {
+                if !first && (cx.annihilated() || cx.game_over) {
                     return;
                 }
                 cx.out(Out::FlyFont { kind: 2, n: i32::from(p0) });
@@ -2036,7 +2102,9 @@ impl BossBase {
                 let mut h = hit_hp(hp, p0, (self.cheat_hp != 0).then_some(10), mhp);
                 if h <= 0 {
                     h = 0;
-                    cx.out(Out::ClearSpcCondition);
+                    if !first {
+                        cx.out(Out::ClearSpcCondition);
+                    }
                     affect::clear_conditions(&mut cx.scene.chars[me]);
                     ca(self, cx, act::DEAD, 2, true);
                 } else if t == 1 {

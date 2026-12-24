@@ -67,6 +67,10 @@ impl Frames {
         result
     }
 
+    pub fn visible(&self) -> usize {
+        self.current.iter().filter(|f| f.prim.is_some()).count()
+    }
+
     pub fn apply(&self, mid: &mut Frame) -> usize {
         if self.current.is_empty() || self.previous.len() != self.current.len() {
             return 0;

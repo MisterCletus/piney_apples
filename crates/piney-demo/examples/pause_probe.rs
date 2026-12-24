@@ -32,10 +32,10 @@ fn call(c: Call) -> &'static str {
 }
 
 fn main() {
-    let volume =
-        std::env::args().nth(1).and_then(|n| Volume::from_number(n.parse().ok()?)).expect("the disc's volumeNum, 1-4");
+    let volume = std::env::args().nth(1).and_then(|n| Volume::from_id(n.parse().ok()?)).expect("the disc's id, 1-8");
+    // None on Japan's Vol. 1, which never pauses.
     let texts = piney_data::tables::game::of(volume).pause_texts;
-    let texts = [texts[0].as_bytes().to_vec(), texts[1].as_bytes().to_vec()];
+    let texts = [0, 1].map(|i| texts.get(i).map_or_else(Vec::new, |t| t.as_bytes().to_vec()));
     let colour = piney_data::tables::kanji::shared().sprite_color_table[pause::COLOUR];
     let mut fade = ScFade::default();
     let mut p: Option<Pause> = None;
@@ -45,7 +45,7 @@ fn main() {
         let Req::F { playing, flag, plugged, push } = Req::parse(&line.unwrap()).expect("a frame");
         let f = match p.as_mut() {
             Some(q) => q.frame(plugged, push),
-            None if pause::starts(playing, flag, plugged) => {
+            None if pause::starts(volume, playing, flag, plugged) => {
                 let (q, f) = Pause::begin(texts.clone(), std::mem::take(&mut fade), plugged, push);
                 p = Some(q);
                 f
@@ -60,7 +60,8 @@ fn main() {
             .texts
             .iter()
             .map(|t| {
-                let (wu, wv, su, sv, wi, sx, sy) = pause::font_cells(t.kind);
+                let (wu, wv, su, sv, wi) = piney_desktop::draw::font::grid(t.kind).expect("a type of the pause's");
+                let (sx, sy) = (su as f32, sv as f32);
                 let hex: String = t.text.iter().map(|b| format!("{b:02x}")).collect();
                 format!(
                     "[\"{hex}\",{},{},{},{},{su},{sv},{wu},{wv},{wi},[{},{},{},128]]",

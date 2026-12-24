@@ -153,21 +153,70 @@ impl Scenery {
     }
 }
 
+/// Halve a short rigid camera move in view space. For an orbit this
+/// preserves the centre of rotation. Averaging two projected matrices
+/// can shrink a rotating scene on every other picture. The same half
+/// transform must compose with itself to reproduce the full move.
+fn half_camera(cameras: (glam::Mat4, glam::Mat4)) -> Option<glam::DMat4> {
+    use glam::{DMat3, DMat4, DQuat, DVec4};
+    let p = piney_world::draw::screen(&piney_world::camera::VIEW_SCREEN).as_dmat4();
+    let inv = p.inverse();
+    let a = inv * cameras.0.as_dmat4();
+    let b = inv * cameras.1.as_dmat4();
+    let step = b * a.inverse();
+    let rot = DMat3::from_mat4(step);
+    if !step.is_finite()
+        || !step.row(3).abs_diff_eq(DVec4::W, 0.00001)
+        || !(rot.transpose() * rot).abs_diff_eq(DMat3::IDENTITY, 0.0001)
+        || rot.determinant() < 0.9999
+    {
+        return None;
+    }
+    let q = DQuat::from_mat3(&rot).normalize();
+    if q.w.abs() < 0.995 || q.w.abs() > 0.9999999999 {
+        return None;
+    }
+    let r = DQuat::IDENTITY.slerp(q, 0.5);
+    // (R,t)^2 = (R*R, (I+R)t). This accounts for the camera orbiting
+    // the player rather than simply translating the eye between samples.
+    let t = (DMat3::IDENTITY + DMat3::from_quat(r)).inverse() * step.w_axis.truncate();
+    let half = DMat4::from_rotation_translation(r, t);
+    if !(half * half).abs_diff_eq(step, 0.002) {
+        return None;
+    }
+    Some(p * half * inv)
+}
+
 pub(super) fn midpoint_with_snow(
     old: &Frame,
     new: &Frame,
     cameras: Option<(glam::Mat4, glam::Mat4)>,
     snow: &super::snow::Frames,
-) -> Option<(Frame, usize, usize, usize)> {
-    if old.field_mode
-        || new.field_mode
-        || (old.width, old.height) != (new.width, new.height)
-        || old.reads_previous()
-        || new.reads_previous()
-    {
-        return None;
+    stats: &mut super::Motion,
+) -> Result<(Frame, usize, usize, usize), &'static str> {
+    if old.field_mode || new.field_mode {
+        return Err("field_mode");
+    }
+    if (old.width, old.height) != (new.width, new.height) {
+        return Err("resize");
+    }
+    if old.reads_previous() || new.reads_previous() {
+        return Err("feedback");
     }
     let scenery = cameras.and_then(|c| Scenery::new(old, c));
+    if let Some((a, b)) = cameras
+        && a != b
+    {
+        let dir = |m: glam::DMat4| m.row(3).truncate().normalize_or_zero();
+        let eye = |m: glam::DMat4| {
+            let v = m.inverse().z_axis;
+            v.truncate() / v.w
+        };
+        let (a, b) = (a.as_dmat4(), b.as_dmat4());
+        stats.turn_mdeg = (dir(a).dot(dir(b)).clamp(-1.0, 1.0).acos().to_degrees() * 1000.0).round() as u32;
+        stats.travel = eye(a).distance(eye(b)).round() as u32;
+    }
+    let half = if stats.enabled && scenery.is_some() { cameras.and_then(half_camera) } else { None };
     let mut locked = 0;
     let mut mid = new.clone();
     let mut changed = 0;
@@ -176,26 +225,49 @@ pub(super) fn midpoint_with_snow(
     for (idx, cmd) in mid.cmds.iter_mut().enumerate() {
         let Cmd::Model(m) = cmd else { continue };
         total += 1;
+        let skinned = usize::from(!m.nodes.is_empty());
+        stats.skinned += skinned;
         let placed = scenery.as_ref().and_then(|s| s.previous(m, old));
         let last = if let Some(last) = placed {
             last
         } else {
-            let Some((_, last)) = nearest(m, old) else { continue };
+            let Some((_, last)) = nearest(m, old) else {
+                stats.unmatched += 1;
+                continue;
+            };
             if nearest(last, new).is_none_or(|(i, _)| i != idx) {
+                stats.ambiguous += 1;
                 continue;
             }
             last
         };
         if m.to_screen == last.to_screen && m.nodes == last.nodes {
             matched += 1;
+            stats.skinned_matched += skinned;
             continue;
         }
-        let Some(screen) = between(&last.to_screen, &m.to_screen) else { continue };
-        let Some(nodes) = last.nodes.iter().zip(&m.nodes).map(|(a, b)| between(a, b)).collect::<Option<Vec<_>>>()
-        else {
+        let Some(screen) = between(&last.to_screen, &m.to_screen) else {
+            stats.invalid += 1;
             continue;
         };
+        let Some(nodes) = last.nodes.iter().zip(&m.nodes).map(|(a, b)| between(a, b)).collect::<Option<Vec<_>>>()
+        else {
+            stats.invalid += 1;
+            continue;
+        };
+        stats.skinned_matched += skinned;
         m.to_screen = screen;
+        // Never infer a transform for a newly appeared, moving, ambiguous
+        // or skinned model. Keep the reference path on every failed guard.
+        if placed.is_some()
+            && let Some(h) = half
+        {
+            let corrected = (h * glam::Mat4::from_cols_array_2d(&last.to_screen).as_dmat4()).as_mat4();
+            if corrected.is_finite() {
+                m.to_screen = corrected.to_cols_array_2d();
+                stats.curved += 1;
+            }
+        }
         m.nodes = nodes;
         matched += 1;
         changed += 1;
@@ -203,18 +275,25 @@ pub(super) fn midpoint_with_snow(
     }
     // The scene still has to match. Weather can move while the player and
     // camera stand still. Never change HUD, shadows or unrelated effects.
-    if total == 0 || matched * 2 < total {
-        return None;
+    stats.matched = matched;
+    if total == 0 {
+        return Err("no_models");
+    }
+    if matched * 2 < total {
+        return Err("low_match");
     }
     let flakes = snow.apply(&mut mid);
-    (changed > 0 || flakes > 0).then_some((mid, changed, locked, flakes))
+    if changed == 0 && flakes == 0 {
+        return Err("unchanged");
+    }
+    Ok((mid, changed, locked, flakes))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     fn midpoint(a: &Frame, b: &Frame, c: Option<(glam::Mat4, glam::Mat4)>) -> Option<(Frame, usize, usize)> {
-        midpoint_with_snow(a, b, c, &Default::default()).map(|(f, n, r, _)| (f, n, r))
+        midpoint_with_snow(a, b, c, &Default::default(), &mut Default::default()).ok().map(|(f, n, r, _)| (f, n, r))
     }
     use piney_render::{Blend, DrawState, Filter, TexFunc, TexParams};
     fn tx(x: f32) -> Mat4 {
@@ -254,6 +333,30 @@ mod tests {
         assert_eq!(a, scene(vec![draw(1, 10.0)]));
         assert_eq!(b, scene(vec![draw(1, 18.0)]));
     }
+    #[test]
+    fn midpoint_keeps_latest_shadow_and_counts_partial_match() {
+        use piney_render::{ShadowGroup, ShadowPass, ShadowTri};
+        let shadow = |x| {
+            Cmd::Shadow(Box::new(ShadowPass {
+                width: 128,
+                height: 64,
+                rect: [0., 0., 640., 448.],
+                darkness: 70,
+                taps: vec![[0., 0.]],
+                groups: vec![ShadowGroup {
+                    alpha: 40,
+                    tris: vec![ShadowTri { xy: [[x, 0], [x, 16], [x + 16, 0]], z: [10; 3], add: true }],
+                }],
+            }))
+        };
+        let old = scene(vec![draw(1, 10.), shadow(32)]);
+        let new = scene(vec![draw(1, 20.), draw(2, 42.), shadow(64)]);
+        let mut stats = Default::default();
+        let (out, n, _, _) = midpoint_with_snow(&old, &new, None, &Default::default(), &mut stats).unwrap();
+        assert_eq!((n, stats.skinned, stats.skinned_matched, stats.unmatched), (1, 2, 1, 1));
+        assert_eq!(out, scene(vec![draw(1, 15.), draw(2, 42.), shadow(64)]));
+    }
+
     #[test]
     fn draw_order_is_not_identity() {
         let a = scene(vec![draw(1, 30.0), draw(1, 100.0)]);
@@ -302,6 +405,39 @@ mod tests {
     }
 
     #[test]
+    fn camera_halfway_keeps_the_pivot_and_only_moves_confirmed_scenery() {
+        use glam::{Mat4 as M, Vec3};
+        let p = piney_world::draw::screen(&piney_world::camera::VIEW_SCREEN);
+        let pivot = M::from_translation(Vec3::Z * 800.0);
+        let turn = |theta| p * pivot * M::from_rotation_y(theta);
+        let (a, b) = (turn(0.0), turn(0.08));
+        let h = half_camera((a, b)).unwrap();
+        let at_mid = h * a.as_dmat4();
+        let point = Vec3::new(250.0, 20.0, 400.0).extend(1.0);
+        let screen = |m: M, v| {
+            let q: glam::Vec4 = m * v;
+            q.truncate().truncate() / q.w
+        };
+        assert!(screen(at_mid.as_mat4(), point).distance(screen(turn(0.04), point)) < 0.01);
+        assert!(screen(at_mid.as_mat4(), Vec3::ZERO.extend(1.0)).distance(screen(a, Vec3::ZERO.extend(1.0))) < 0.01);
+        let building = |cam: M| {
+            let mut cmd = draw(3, 0.0);
+            let Cmd::Model(m) = &mut cmd else { unreachable!() };
+            m.nodes.clear();
+            m.to_screen = cam.to_cols_array_2d();
+            scene(vec![cmd])
+        };
+        let mut stats = super::super::Motion { enabled: true, ..Default::default() };
+        let (frame, _, _, _) =
+            midpoint_with_snow(&building(a), &building(b), Some((a, b)), &Default::default(), &mut stats).unwrap();
+        let Cmd::Model(mid) = &frame.cmds[0] else { unreachable!() };
+        assert_eq!((stats.matched, stats.curved), (1, 1));
+        assert!(screen(M::from_cols_array_2d(&mid.to_screen), point).distance(screen(turn(0.04), point)) < 0.01);
+        assert!(half_camera((a, turn(1.0))).is_none());
+        assert!(half_camera((a, b * M::from_scale(Vec3::splat(1.25)))).is_none());
+    }
+
+    #[test]
     fn original_detail_only_changes_the_model_hint() {
         let mut a = scene(vec![draw(2, 0.0)]);
         let mut expected = a.clone();
@@ -322,7 +458,7 @@ mod tests {
         for tick in 0..30 {
             let source = scene(vec![draw(1, tick as f32 * 2.0)]);
             queue.stepped(source.clone(), None, |_, _| unreachable!());
-            if let Some((mid, count, _, _)) = h.advance(key, true, queue.pair(), None) {
+            if let Ok((mid, count, _, _)) = h.advance(key, true, queue.pair(), None) {
                 assert_eq!(count, 1);
                 assert_eq!(mid, scene(vec![draw(1, tick as f32 * 2.0 - 1.0)]));
                 poses.push(mid);
@@ -338,9 +474,9 @@ mod tests {
             assert_eq!(*pose, scene(vec![draw(1, i as f32)]));
         }
         queue.stepped(scene(vec![draw(1, 62.0)]), None, |_, _| unreachable!());
-        assert!(h.advance(Some([1; 6]), true, queue.pair(), None).is_none());
-        assert!(h.advance(Some([1; 6]), false, queue.pair(), None).is_none());
-        assert!(h.advance(None, true, queue.pair(), None).is_none());
+        assert!(h.advance(Some([1; 6]), true, queue.pair(), None).is_err());
+        assert!(h.advance(Some([1; 6]), false, queue.pair(), None).is_err());
+        assert!(h.advance(None, true, queue.pair(), None).is_err());
     }
     #[test]
     fn fast_forward_is_opt_in_by_keyboard_in_the_trial_profile() {

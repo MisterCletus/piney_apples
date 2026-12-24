@@ -14,7 +14,7 @@ use glam::Mat4;
 use piney_data::classes::StoryMapGameClass;
 use piney_data::names;
 use piney_data::statics::DrawPass;
-use piney_data::volume::Volume;
+use piney_data::volume::Game;
 use piney_data::{Error, Result};
 use piney_desktop::assets::SceneFile;
 
@@ -179,7 +179,7 @@ const fn arena(fields: &'static [i32], file: &'static str) -> StoryMapDef {
         class: StoryMapGameClass::Eventareab0,
         fields,
         file,
-        tables: Some(Volume::Inf),
+        tables: Some(Game::Infection),
         stage: Some(NAMES),
         clear: BG_COLOR,
         blocks: &[STAGE],
@@ -191,6 +191,26 @@ const fn arena(fields: &'static [i32], file: &'static str) -> StoryMapDef {
 }
 
 pub static ARENA_1: StoryMapDef = arena(&[1], STAGES[1]);
+
+/// Skeith's arena on the Japanese Vol. 1 (gcmn 0x003e8670, `Draw`
+/// 0x003ea060): its clouds stand still, and the reflection model is made
+/// and never drawn, so Skeith's magic has no layer to switch.
+pub static ARENA_FIRST: StoryMapDef = StoryMapDef {
+    first: true,
+    blocks: &[BlockDef {
+        systems: &[SystemDef::Models(&MODELS), SystemDef::Sky(&SKY), SystemDef::Bobbing(&())],
+        order: &[
+            Step::Run(Kind::Sky, Hook::Draw),
+            Step::Run(Kind::Models, Hook::Pass(DrawPass::Obj)),
+            Step::Run(Kind::Models, Hook::Pass(DrawPass::Floor)),
+            Step::Run(Kind::Firefly2, Hook::Draw),
+            Step::Run(Kind::Bobbing, Hook::Draw),
+        ],
+        ..STAGE
+    }],
+    systems: &[SystemDef::Firefly2(&FIREFLIES_DEF)],
+    ..arena(&[1], STAGES[1])
+};
 pub static ARENA_2: StoryMapDef = arena(&[2], STAGES[2]);
 pub static ARENA_3: StoryMapDef = arena(&[3], STAGES[3]);
 pub static ARENA_4: StoryMapDef = arena(&[4], STAGES[4]);
@@ -220,7 +240,7 @@ pub static ARENA_8: StoryMapDef = StoryMapDef {
             ..BASE_BLOCK
         },
     ],
-    stage_byte: Some(StageByte { volume: Volume::Qua, byte: LAST_STAGE_BYTE, block: 1 }),
+    stage_byte: Some(StageByte { game: Game::Quarantine, byte: LAST_STAGE_BYTE, block: 1 }),
     ..arena(&[LAST_FIELD], STAGES[8])
 };
 
@@ -383,6 +403,7 @@ mod tests {
     use crate::systems::MapView;
     use crate::systems::fireflies::Fireflies2;
     use crate::systems::scrolls::Scrolls;
+    use piney_data::volume::Volume;
 
     /// Skeith's arena: the stage's models, the floor's collision, the
     /// start at the centre, the lights.

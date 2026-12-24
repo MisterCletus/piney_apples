@@ -8,7 +8,7 @@
 //! [`Out`]. docs/engine/grunty-ride.md has the whole.
 
 use piney_data::names;
-use piney_data::volume::Volume;
+use piney_data::volume::{Revision, Volume};
 
 use crate::geom::{self, F, MINUS_ONE, ONE, PI, V4, VF0, add, cosf, div, from_int, le, lt, mul, neg, sinf, sub};
 use crate::party::kite::{self, MapBounds, Pad};
@@ -474,8 +474,8 @@ pub trait RideWorld {
     fn camera_set_eye_level(&mut self, pos_eye: V4, angle: &mut V4);
     /// `cameraSetManual(posView)`.
     fn camera_set_manual(&mut self, pos_view: V4);
-    /// `cameraSet()`.
-    fn camera_set(&mut self);
+    /// `cameraSet()`, `pos` the `plw->pos` it reads.
+    fn camera_set(&mut self, pos: V4);
     /// `ccGetCameraTransparency(pos, width, height, far, len, &hide)`
     /// (main 0x001da880): the fade and whether the camera's nearness hid
     /// it.
@@ -492,6 +492,10 @@ pub trait RideWorld {
     /// `_SetLWMatrix()` (or the local matrix of a root), and the matrix's
     /// translation: where the leg is.
     fn leg(&mut self, name: &str) -> V4;
+    /// Japan's Vol. 1: where the bone of Kite's head (`OBJ_t0 head`) was as
+    /// his clump was last drawn. The ride reads it without
+    /// `_SetLWMatrix()`, so it stays there while he is not drawn.
+    fn head(&mut self) -> V4;
     /// `ccChar::Draw()` (gcmn 0x0056b1c0) on Kite's riding clump at `pos`
     /// with `setTransparency` `set_transparency`: the `transparency` it
     /// leaves.
@@ -551,7 +555,7 @@ impl Ride {
                 kind: BODY_KIND,
                 radius: K100,
                 // From Mutation on 25 over the radius (MUT gcmn 0x0052e030).
-                height: if t.volume == Volume::Inf { K100 } else { K125 },
+                height: if t.volume.later() { K125 } else { K100 },
                 pos: plw_pos,
                 ..CharHit::default()
             },
@@ -589,7 +593,12 @@ pub fn main(r: &mut Ride, w: &mut dyn RideWorld, input: &Input, g: &mut Globals,
     }
     r.flags = (r.flags & !flag::PAUSE) | u8::from(input.pause);
     r.move_pos = VF0;
-    control_move(t, r, w, input, rng);
+    // Japan's Vol. 1: it stands while Kite looks about from its back.
+    if t.volume.first() && w.camera_type() == 1 {
+        r.move_ease = VF0;
+    } else {
+        control_move(t, r, w, input, rng);
+    }
     let mut hp = moved(r.move_pos, r.pos);
     hp[2] = w.land(hp, LAND);
     r.hit.pos = hp;
@@ -638,8 +647,8 @@ pub fn main(r: &mut Ride, w: &mut dyn RideWorld, input: &Input, g: &mut Globals,
     w.out(Out::Matrix { anm: RideAnm::Kite, pos: r.pos, rot: r.rot });
     w.out(Out::Matrix { anm: RideAnm::Pg, pos: r.pos, rot: r.rot });
     w.out(Out::Player { pos: r.pos, rot: r.rot, pause: r.flags & flag::PAUSE != 0 });
-    camera_pos_calc(r);
-    camera_pos_set(r, w);
+    camera_pos_calc(t, r, w);
+    camera_pos_set(t, r, w);
     anim_ctrl(r, w, t, input, rng);
     let tr = if r.flags & flag::LOST_HEAD != 0 { 0 } else { r.set_transparency };
     r.transparency = tr;
@@ -724,8 +733,8 @@ fn main_later(r: &mut Ride, w: &mut dyn RideWorld, input: &Input, g: &mut Global
     w.out(Out::Matrix { anm: RideAnm::Kite, pos: r.pos, rot: r.rot });
     w.out(Out::Matrix { anm: RideAnm::Pg, pos: r.pos, rot: r.rot });
     w.out(Out::Player { pos: r.pos, rot: r.rot, pause: r.flags & flag::PAUSE != 0 });
-    camera_pos_calc(r);
-    camera_pos_set(r, w);
+    camera_pos_calc(t, r, w);
+    camera_pos_set(t, r, w);
     anim_ctrl(r, w, t, input, rng);
     let tr = if r.flags & flag::LOST_HEAD != 0 { 0 } else { r.set_transparency };
     r.transparency = tr;
@@ -833,7 +842,8 @@ pub fn control_move(t: &RideTables, r: &mut Ride, w: &mut dyn RideWorld, input: 
         r.move_pos[0] = r.move_ease[0];
         r.move_pos[1] = r.move_ease[1];
     }
-    if w.camera_type() != 1 && !geom::eq(power, 0) {
+    // Japan's Vol. 1 puts the heading through the degrees every frame.
+    if volume.first() || w.camera_type() != 1 && !geom::eq(power, 0) {
         r.rot[2] = geom::deg2rad(s0);
     }
     1
@@ -851,7 +861,7 @@ fn control_move_later(t: &RideTables, r: &mut Ride, w: &mut dyn RideWorld, input
     let volume = t.volume;
     let field = input.area == 1;
     let triangle = input.push & TRIANGLE != 0;
-    if volume >= Volume::Out && field && r.flags & flag::SEEK == 0 && triangle {
+    if volume.revision() >= Revision::Out && field && r.flags & flag::SEEK == 0 && triangle {
         // OUT gcmn 0x00529834: the start (Mutation has none).
         if seek(t, r, w, input) != 0 {
             r.flags |= flag::SEEK;
@@ -1293,22 +1303,27 @@ pub fn map_loop_adjust_pos(r: &mut Ride, w: &mut dyn RideWorld, input: &Input, g
 }
 
 /// `ccPucciguso::CameraPosCalc()` (gcmn 0x005124b0): the camera's target
-/// 190 above, the eyes 250 above, the eye view's heading the ride's.
-pub fn camera_pos_calc(r: &mut Ride) {
+/// 190 above, the eyes 250 above (Japan's Vol. 1: 5 above Kite's head), the
+/// eye view's heading the ride's.
+pub fn camera_pos_calc(t: &RideTables, r: &mut Ride, w: &mut dyn RideWorld) {
     r.pos_view = [r.pos[0], r.pos[1], add(r.pos[2], K190), ONE];
-    r.pos_eye = [r.pos[0], r.pos[1], add(r.pos[2], K250), ONE];
+    let (from, up) = if t.volume.first() { (w.head(), K5) } else { (r.pos, K250) };
+    r.pos_eye = [from[0], from[1], add(from[2], up), ONE];
     r.angle[2] = r.rot[2];
 }
 
 /// `ccPucciguso::CameraPosSet()` (gcmn 0x00512540): by the camera's type,
 /// the eye view from the eyes (with the field's camera the heading
 /// follows its turn and Kite is not drawn: `LOST_HEAD`), else the camera
-/// on the target; then `cameraSet`.
-pub fn camera_pos_set(r: &mut Ride, w: &mut dyn RideWorld) {
+/// on the target; then `cameraSet`. On Japan's Vol. 1 he is not drawn under
+/// any camera, the Grunty keeps its heading and stands.
+pub fn camera_pos_set(t: &RideTables, r: &mut Ride, w: &mut dyn RideWorld) {
     if w.camera_type() == 1 {
         let eye = r.pos_eye;
         w.camera_set_eye_level(eye, &mut r.angle);
-        if w.camera_id() == crate::camera::CamId::Field {
+        if t.volume.first() {
+            r.flags = (r.flags | flag::LOST_HEAD) & !flag::MOVE;
+        } else if w.camera_id() == crate::camera::CamId::Field {
             r.flags |= flag::LOST_HEAD;
             r.rot[2] = r.angle[2];
         } else {
@@ -1319,7 +1334,7 @@ pub fn camera_pos_set(r: &mut Ride, w: &mut dyn RideWorld) {
         w.camera_set_manual(v);
         r.flags &= !flag::LOST_HEAD;
     }
-    w.camera_set();
+    w.camera_set(r.pos);
 }
 
 /// `ccPucciguso::DrawPG()` (gcmn 0x00512c80), the Grunty's `ccChar::Draw`:
@@ -1410,7 +1425,7 @@ mod tests {
     /// longest gimmick name fits the balloon's 79-character cut.
     #[test]
     fn the_search_lines_put_only_names() {
-        if !Volume::ALL.into_iter().all(piney_data::store::has_tables) {
+        if !Volume::AMERICAN.into_iter().all(piney_data::store::has_tables) {
             eprintln!("skipped: no tables");
             return;
         }

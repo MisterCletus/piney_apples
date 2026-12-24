@@ -9,6 +9,7 @@
 use crate::chara::ai::{self, PartyLeave, SpcRef};
 use crate::ee::V4;
 use crate::hit::Hits;
+use piney_data::volume::{Revision, Volume};
 
 /// `ccSPC::registry`'s length.
 pub const REGISTRY: usize = 5;
@@ -113,9 +114,9 @@ impl StoredCondition {
 /// `area_prev` (+0x18), of field `field` (+0x24), with `eventStatus[39]`
 /// (`saveData` +0x651f): not in a town (area 0: the party arrives whole),
 /// not when no area came before (-1: logged in), and not in field 13 while
-/// `eventStatus[39]` is 1.
-pub fn restores_condition(area: i32, area_prev: i32, field: i32, event_status_39: i8) -> bool {
-    if area == 1 && field == 13 && event_status_39 == 1 {
+/// `eventStatus[39]` is 1 (which Japan's Vol. 1 does not ask).
+pub fn restores_condition(volume: Volume, area: i32, area_prev: i32, field: i32, event_status_39: i8) -> bool {
+    if area == 1 && field == 13 && event_status_39 == 1 && volume.revision() != Revision::InfJp {
         return false;
     }
     area != 0 && area_prev != -1
@@ -333,17 +334,18 @@ impl Spcs {
 
     /// `inviteSpc(id)` (gcmn 0x005a08e0) for a registered character: its
     /// registry `partyFlag` 1, and the character's: leaving (-2) turns
-    /// `recallFlag` on, left (-1) comes back (`recallFlag` off, 1), outside
-    /// (0) joins (1). False when it is not registered (the town builds
-    /// one at the Chaos Gate first: `World::invite_new`) or not built.
-    fn invite(&mut self, id: i32, chars: &mut dyn SpcChars) -> bool {
+    /// `recallFlag` on, left (-1) comes back (`recallFlag` off but on
+    /// Japan's Vol. 1, 1), outside (0) joins (1). False when it is not
+    /// registered (the town builds one at the Chaos Gate first:
+    /// `World::invite_new`) or not built.
+    fn invite(&mut self, volume: Volume, id: i32, chars: &mut dyn SpcChars) -> bool {
         let Some(i) = self.find(id) else { return false };
         self.registry[i].party_flag = 1;
         let Some(c) = chars.spc(self.registry[i].id) else { return false };
         match *c.party_flag {
             -2 => *c.recall = true,
             -1 => {
-                *c.recall = false;
+                *c.recall &= volume.first();
                 *c.party_flag = 1;
             }
             0 => *c.party_flag = 1,
@@ -354,12 +356,12 @@ impl Spcs {
 
     /// `ccParty::AddMember(id)` (0x0059ce80): into the first empty slot
     /// through `inviteSpc`; the slot, or -1 (no slot, or no character).
-    pub fn add_member(&mut self, id: i32, chars: &mut dyn SpcChars) -> i32 {
+    pub fn add_member(&mut self, volume: Volume, id: i32, chars: &mut dyn SpcChars) -> i32 {
         for s in 0..SLOTS {
             if self.member_id[s] != -1 {
                 continue;
             }
-            if !self.invite(id, chars) {
+            if !self.invite(volume, id, chars) {
                 self.member_char[s] = None;
                 return -1;
             }
@@ -441,8 +443,8 @@ impl Spcs {
     /// `party_add pc` (`ccEvent::Execute` case 77, main 0x001af270, level
     /// 2): `ccParty::AddMember(pc)` (the menu face `SetMenuFace` is the
     /// field UI's).
-    pub fn party_add(&mut self, pc: i32, chars: &mut dyn SpcChars) -> i32 {
-        self.add_member(pc, chars)
+    pub fn party_add(&mut self, volume: Volume, pc: i32, chars: &mut dyn SpcChars) -> i32 {
+        self.add_member(volume, pc, chars)
     }
 
     /// `party_remove pc` (case 78, 0x001af2c8): a character's slot, all
@@ -537,8 +539,10 @@ impl Spcs {
 /// Kite named by id, else off; 2 and 8 `SetRemoteCmd(0)`; 3-7
 /// `SetRemoteCmd(act)`, all under manual control. Then `noDeathFlag` set for
 /// 1, 5 and 8 (1 and 8 also put it on the command list), cleared for the
-/// rest. True when some character was acted on.
+/// rest. On Japan's Vol. 1 act 1 turns Kite's manual control off too, 8 does
+/// not exist and 5 clears the flag. True when some character was acted on.
 pub fn pc_act(spcs: &Spcs, chars: &mut dyn SpcChars, hits: &mut Hits, pc: i32, act: i32) -> bool {
+    let first = hits.volume.revision() == Revision::InfJp;
     let ids = spcs.named(pc);
     let annihilated = spcs.annihilated(chars);
     let mut any = false;
@@ -552,8 +556,9 @@ pub fn pc_act(spcs: &Spcs, chars: &mut dyn SpcChars, hits: &mut Hits, pc: i32, a
         any = true;
         match act {
             0 => set_manual_off(&mut c),
-            1 if pc >= 0 && id == 0 => c.manual_mode_ai(1, annihilated, hits),
+            1 if pc >= 0 && id == 0 && !first => c.manual_mode_ai(1, annihilated, hits),
             1 => set_manual_off(&mut c),
+            8 if first => {}
             2 | 8 => {
                 c.manual_mode_ai(1, annihilated, hits);
                 c.set_remote_cmd(0);
@@ -564,8 +569,8 @@ pub fn pc_act(spcs: &Spcs, chars: &mut dyn SpcChars, hits: &mut Hits, pc: i32, a
             }
             _ => {}
         }
-        *c.no_death = matches!(act, 1 | 5 | 8);
-        if matches!(act, 1 | 8) {
+        *c.no_death = act == 1 || (matches!(act, 5 | 8) && !first);
+        if act == 1 || (act == 8 && !first) {
             *c.listed = true;
         }
     }
@@ -611,17 +616,19 @@ pub fn menu_ban(spcs: &mut Spcs, spc_mode: &mut [bool; SLOTS], chars: &mut dyn S
 /// one but Kite unseen (`cloak`, +0x110, 0). Its release (0x005498bc,
 /// after the conditions are back): each on the list, `skillID` and
 /// `skillStatus` 0, manual control off, the others seen again (`cloak` 1)
-/// unless down.
+/// unless down. Japan's Vol. 1 leaves everyone in sight.
 pub fn fountain_party(spcs: &mut Spcs, chars: &mut dyn SpcChars, hits: &mut Hits, on: bool) {
     let annihilated = spcs.annihilated(chars);
+    let hides = !hits.volume.first();
     for (s, &member) in spcs.member_char.iter().enumerate().take(SLOTS) {
         let Some(id) = member else { continue };
         let Some(mut c) = chars.spc(id) else { continue };
+        let hidden = hides && s != 0;
         if on {
             c.manual_mode_ai(1, annihilated, hits);
             c.set_remote_cmd(0);
             *c.listed = false;
-            if s != 0 {
+            if hidden {
                 *c.cloak = 0;
             }
         } else {
@@ -629,7 +636,7 @@ pub fn fountain_party(spcs: &mut Spcs, chars: &mut dyn SpcChars, hits: &mut Hits
             *c.skill_id = 0;
             *c.skill_status = 0;
             set_manual_off(&mut c);
-            if s != 0 && *c.dead == 0 {
+            if hidden && *c.dead == 0 {
                 *c.cloak = crate::ee::ONE;
             }
         }
@@ -637,8 +644,8 @@ pub fn fountain_party(spcs: &mut Spcs, chars: &mut dyn SpcChars, hits: &mut Hits
 }
 
 /// `ccEvent::MenuClr` (main 0x001b25c0), its party part: every registered
-/// character back on the command list unless out of sight (act 14), its
-/// conditions restored, `transDist` 1, `skillID` and `skillStatus` 0; then in
+/// character back on the command list unless out of sight (act 14; Japan's
+/// Vol. 1 does not ask), its conditions restored, `transDist` 1, `skillID` and `skillStatus` 0; then in
 /// a town (`area` 0) each slot's member back to what `menu_ban` found (manual
 /// again through `ManualModeAI(1)`, or manual control off), Kite always off;
 /// elsewhere manual control off for all.
@@ -648,7 +655,7 @@ pub fn menu_clr(spcs: &mut Spcs, spc_mode: &[bool; SLOTS], chars: &mut dyn SpcCh
             continue;
         }
         if let Some(c) = chars.spc(r.id) {
-            if *c.act != 14 {
+            if *c.act != 14 || hits.volume.revision() == Revision::InfJp {
                 *c.listed = true;
             }
             *c.trans_dist = true;
@@ -740,7 +747,9 @@ impl crate::town::cast::TownCast {
     /// the gate's +0x40 and +0x60) moved 150 along the gate's heading plus
     /// `inviteOffsetTbl[slot]`, facing half a turn from the gate. The
     /// angle goes through `fptosi` as radians before `sinf` and `cosf`, so
-    /// only whole radians are used; x gains 150 sin, y loses 150 cos.
+    /// only whole radians are used; x gains 150 sin, y loses 150 cos. His AI
+    /// is a called one's (`inviteFlag`, `actType` 95, on Japan's Vol. 1 3,
+    /// no arrival line): he walks up to Kite and greets him there.
     pub(crate) fn invite_new(&mut self, world: &mut crate::world::World, code: i32) -> bool {
         use crate::ee::{deg2rad, from_int, rad2deg, to_int};
         let i = world.carry.gcmn.spcs.entry_spc(code);
@@ -759,6 +768,13 @@ impl crate::town::cast::TownCast {
             *c.pos = pos;
             c.set_dirc_z(facing as u16);
         });
+        let first = world.volume().first();
+        let who = world.combat.members.iter().find(|m| m.0 == id).map(|m| m.1);
+        if let Some(ai) = who.and_then(|w| world.combat.crew.ais.get_mut(&w)) {
+            ai.invite_flag = true;
+            ai.act_type = if first { 3 } else { 95 };
+            ai.arrival_chat_cnt = -1;
+        }
         true
     }
 }

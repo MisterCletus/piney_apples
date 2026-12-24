@@ -11,7 +11,9 @@ use crate::ctrl::{Cont, Ctx, Flow, MenuCtrl, SE_BACK, SE_OK};
 use crate::disp::member_name;
 use crate::menus::party::{can_join, menu_face_row};
 use crate::menus::personal::check;
-use crate::menus::system::{extract_menu, item_rows, str_cat};
+use crate::menus::system::{extract_menu, item_rows};
+use piney_data::volume::Region;
+use piney_desktop::draw::kanji::slots::push_slot;
 
 /// `spcMsgPartyIn10`, `11`, `20`, `21`, `spcMsgPartyOut10`, `11`: a
 /// `ccEvMsgData*` per member.
@@ -87,6 +89,15 @@ fn warn(m: &mut MenuCtrl, x: &Ctx, k: usize, n: usize) {
     m.open_info(x, [l(0), l(1), l(2), None]);
 }
 
+/// "Add NAME to the party?" and its like: the member's name between the
+/// two pieces, or before the one Japan's has.
+pub(crate) fn naming(x: &Ctx, [a, b]: &[Vec<u8>; 2], name: &[u8]) -> Vec<u8> {
+    match x.texts.volume.region() {
+        Region::America => [a, name, b].concat(),
+        Region::Japan => [name, a].concat(),
+    }
+}
+
 /// `ccMsg->Open(spcMsg..[id], name, -30, id * 3 + n)`.
 fn open_msg(m: &mut MenuCtrl, x: &mut Ctx, table: usize, id: i32, name: &[u8], n: i32) {
     let r = x.texts.pers.party.msgs.get(table).and_then(|t| t.get(id.clamp(0, 17) as usize)).cloned().flatten();
@@ -139,7 +150,7 @@ pub fn party_menu(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
                     m.reverse_head = (m.reverse_head | 1) & !6;
                 }
                 m.lists[i].disp = 7;
-                let rows = item_rows(m);
+                let rows = item_rows(m, x);
                 extract_menu(m, rows);
                 x.req.push(Request::TargetFix(true));
                 x.change_target(None);
@@ -261,10 +272,7 @@ pub fn party_in_menu(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
             l.select = 0;
             let d = x.texts.dialog_default.clone();
             extract_menu(m, d);
-            let [a, b] = x.texts.party_in_info[0].clone();
-            let mut s = a;
-            s.extend_from_slice(&member_name(x, face));
-            s.extend_from_slice(&b);
+            let s = naming(x, &x.texts.party_in_info[0], &member_name(x, face));
             m.open_info(x, [Some(&s), None, None, None]);
             m.init_cursors();
             m.proccess += 1;
@@ -330,7 +338,8 @@ pub fn party_in_menu(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
             m.wait_count += 1;
             if w >= 41 {
                 let t = x.texts.pers.party.warn.get(4).cloned().unwrap_or_default();
-                m.change_info(x, [Some(&t[0]), Some(&t[1]), Some(&t[2]), None]);
+                let third = (!x.texts.volume.first()).then_some(&t[2][..]);
+                m.change_info(x, [Some(&t[0]), Some(&t[1]), third, None]);
                 m.proccess += 1;
             }
         }
@@ -399,7 +408,7 @@ pub fn party_out_menu(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
             let mut buf = Vec::new();
             let o = others(x);
             for (_, c) in &o {
-                str_cat(&mut buf, &c.name, 16);
+                push_slot(x.texts.volume, &mut buf, &c.name);
             }
             let l = &mut m.lists[i];
             l.disp = 7;
@@ -444,10 +453,8 @@ pub fn party_out_menu(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
             let slot = l.page.clamp(0, 2) as usize;
             let d = x.texts.dialog_default.clone();
             extract_menu(m, d);
-            let [a, b] = x.texts.pers.party.out_info[0].clone();
-            let mut s = a;
-            s.extend_from_slice(&x.world.party[slot].as_ref().map(|c| c.name.clone()).unwrap_or_default());
-            s.extend_from_slice(&b);
+            let name = x.world.party[slot].as_ref().map(|c| c.name.clone()).unwrap_or_default();
+            let s = naming(x, &x.texts.pers.party.out_info[0], &name);
             m.open_info(x, [Some(&s), None, None, None]);
             m.init_cursors();
             m.proccess += 1;

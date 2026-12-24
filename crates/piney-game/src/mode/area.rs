@@ -188,6 +188,7 @@ fn char_info(w: &World, who: usize, names: &dyn Fn(i32) -> Vec<u8>) -> Option<pi
         tag: g.tag,
         bar_res: g.bar_res,
         bar: g.bar,
+        marks: piney_fieldui::Marks { broken: g.marks[0], protect: g.marks[1] },
         pp: c.scene.param(who).map_or(0, |p| p.pp_count),
         arrow: g.arrow,
         width: f(base.width),
@@ -206,8 +207,8 @@ fn handle_index(w: &World, h: u32) -> Option<usize> {
 
 /// One of the cast's own characters (a town's NPC, its Chaos Gate) as the
 /// HUD's target window reads it: its name, base type flags, id and height,
-/// the cursor over it (`ccCalcTagPosChar` at 0.45 of its height, mode 0:
-/// 1 on screen) and its `cmndDist`.
+/// the cursor over it (`ccCalcTagPosChar` at [`World::cursor_height`], mode
+/// 0: 1 on screen) and its `cmndDist`.
 fn cast_info(w: &World, id: CharId) -> Option<piney_fieldui::CharInfo> {
     let c = w.char_info(id)?;
     Some(piney_fieldui::CharInfo {
@@ -218,7 +219,7 @@ fn cast_info(w: &World, id: CharId) -> Option<piney_fieldui::CharInfo> {
         height: f32::from_bits(c.height),
         attribute: -1,
         in_view: true,
-        tag: w.tag_pos(id, 0x3ee6_6666, 0).filter(|t| t.2 != 0).map(|t| (t.0, t.1)),
+        tag: w.tag_pos(id, w.cursor_height(), 0).filter(|t| t.2 != 0).map(|t| (t.0, t.1)),
         cmnd_dist: w.command_sorted().iter().find(|s| s.0 == id).map_or(0.0, |s| f32::from_bits(s.1)),
         ..Default::default()
     })
@@ -318,7 +319,7 @@ impl AreaMode {
             Ok(fx) => world.set_fx(Box::new(fx)),
             Err(e) => tracing::warn!("the area's effects: {e}"),
         }
-        let map_st = piney_world::map::MapState::new(world.state());
+        let map_st = piney_world::map::MapState::new(world.map_modes());
         let fonts = piney_desktop::assets::read_fonts(volume, archive).ok();
         let setup = if vm.is_some() { Setup::Before } else { Setup::Off };
         world.set_loading(vm.is_some());
@@ -692,6 +693,7 @@ impl AreaMode {
         s.operate = vm.operate();
         s.operate_set = vm.operate_set();
         self.world.set_event_targets(&vm.mng.targets);
+        self.world.set_event_running(vm.executing());
         self.events.append(&mut self.st.events);
         // The scripts' `scene`: the task asleep inside the instruction.
         if let Some(c) = self.st.change.clone() {
@@ -882,6 +884,8 @@ impl AreaMode {
             // pgRideFlag as the menu task sees it, ccPuccigusoStart's fades,
             // ccPgAdultCheck(game.server, k).
             pg_ride: self.ride.seen,
+            // Japan's Vol. 1 alone clears its HUD in the eye view.
+            eye_view: self.world.volume().first() && self.world.eye_view(),
             pg_starting: self.ride.start.is_some(),
             map_showing: self.map_showing,
             pg_adult: self.world.pg_adult(),
@@ -934,9 +938,6 @@ impl AreaMode {
         }
     }
 
-    /// What the boss asked of the screen, the map and the menus this
-    /// frame: `scFadeDef->EntryFlash`, `EVENTAREAB0::SwitchLayer`, the
-    /// menus' lock and the cursor.
     /// The boss's counts ([`piney_battle::boss::Out::Count`]; a leaf's
     /// `ccBoss03Leaf::OnThinkCountDown`, MUT gcmn 0x004a6384): where
     /// `ccCalcTagPos` puts the place 100 up, the global font, type 1,
@@ -945,7 +946,7 @@ impl AreaMode {
     fn boss_counts(&mut self, shows: &[piney_world::combat::Show], ctx: &mut Ctx) {
         use piney_battle::boss::{Out, Spot};
         use piney_fieldui::spr::{Obj, Spr, font_type, make_signed_num};
-        let mut font = Spr::new(Obj::SysFont, 256);
+        let mut font = Spr::new(self.world.volume(), Obj::SysFont, 256);
         for s in shows {
             // A count over a character (a leaf's, `OnThinkCountDown`) or a
             // place (a seed's, `ccBoss08Seed::OnThinkCountDown`, QUA gcmn
@@ -972,6 +973,9 @@ impl AreaMode {
         }
     }
 
+    /// What the boss asked of the screen, the map and the menus this
+    /// frame: `scFadeDef->EntryFlash`, `EVENTAREAB0::SwitchLayer`, the
+    /// menus' lock and the cursor.
     fn boss_calls(&mut self, shows: &[piney_world::combat::Show]) {
         use piney_battle::boss::Out;
         use piney_world::combat::Show;
@@ -1477,6 +1481,36 @@ impl AreaMode {
         }
     }
 
+    /// A step of `ccThGameCtrl`'s game over on the menus, the chat and the
+    /// message window; the last starts `ccThGameOver`.
+    fn game_over_step(&mut self, step: piney_world::event::talk::OverStep) {
+        use piney_world::event::talk::OverStep;
+        let volume = self.world.volume();
+        if step.forbids(volume) {
+            let c = &mut self.ui.ctrl;
+            (c.forbid, c.panel_status, c.map_status) = (1, 3, 3);
+        }
+        match step {
+            OverStep::Close if volume.first() => {}
+            OverStep::Close => {
+                // pauseFlag 1 (INF gcmn 0x0051792c, MUT 0x0053598c, OUT
+                // 0x00530c2c, QUA 0x0042353c), until ccGame::Init.
+                self.st.pause_write = Some(true);
+                self.ui.close_menu_from_ctrl();
+            }
+            OverStep::Hold => {
+                self.ui.ctrl.first_time = 0;
+                self.ui.message_close();
+            }
+            OverStep::Start => {
+                self.ui.close_chat();
+                let replaced = self.world.scene().changed();
+                self.game_over = Some(crate::mode::gameover::GameOverTask::new(self.stream.data.clone(), replaced));
+            }
+            OverStep::Wait => {}
+        }
+    }
+
     fn menu_request(&mut self, r: piney_fieldui::Request) {
         use piney_fieldui::Request as R;
         match r {
@@ -1879,19 +1913,10 @@ impl Mode for AreaMode {
         // where its test came, past the game over, ghoFlag and menuClrWait.
         self.world.step_game_ctrl(pad);
         if self.world.map_test() && !self.asleep && self.setup != Setup::Left {
-            let area = self.world.scene().area;
-            self.map_st.button(self.world.state_mut(), area, pad.push.bits());
+            self.world.map_button(&mut self.map_st.modes, pad.push.bits());
         }
-        // ccThGameCtrl's first step of the game over: CloseMenu,
-        // ccMessage::Close, ccMenu.forbid (the party's AI and the enemies'
-        // conditions are not ported).
-        if self.world.take_game_over() {
-            // pauseFlag 1 (INF gcmn 0x0051792c, MUT 0x0053598c, OUT
-            // 0x00530c2c, QUA 0x0042353c), until ccGame::Init.
-            self.st.pause_write = Some(true);
-            self.ui.message_close();
-            self.ui.ctrl.forbid = 1;
-            self.game_over = Some(crate::mode::gameover::GameOverTask::new(self.stream.data.clone()));
+        if let Some(step) = self.world.take_game_over() {
+            self.game_over_step(step);
         }
         for t in self.world.take_talk() {
             self.talk(t);
@@ -2317,6 +2342,10 @@ impl piney_world::grunty::race::RaceHost for MenuFader<'_> {
 /// The scripts' instructions as a field, a dungeon or a story map answers
 /// them: the characters are the battle's, the entries its entry control's.
 impl HostWorld for World {
+    fn volume(&self) -> piney_data::volume::Volume {
+        World::volume(self)
+    }
+
     fn state(&self) -> &SaveState {
         World::state(self)
     }
@@ -2376,10 +2405,6 @@ impl HostWorld for World {
 
     fn char_pos(&self, ty: i16, code: i16) -> Option<[u32; 4]> {
         World::char_pos(self, ty, code)
-    }
-
-    fn char_name(&self, _ui: &FieldUi, pc: i16) -> Vec<u8> {
-        World::char_name(self, i32::from(pc))
     }
 
     /// `marker_pos`'s marker: an event map's `markerEvTbl` dummy.
@@ -2493,6 +2518,14 @@ impl HostWorld for World {
 
     fn condition_effect(&mut self, on: bool) {
         World::condition_effect(self, on);
+    }
+
+    fn clear_conditions(&mut self) {
+        World::clear_conditions(self);
+    }
+
+    fn restore_conditions(&mut self) {
+        World::restore_conditions(self);
     }
 
     fn entry_present(&self, list: piney_event::host::EntryList, ty: i16, code: i16) -> bool {

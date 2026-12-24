@@ -6,11 +6,15 @@
 //! while the skill runs, the target is dropped, six frames, and the menu
 //! closes. The rules are in docs/engine/field-ui.md (TARGET).
 
+use piney_data::save::bag;
+use piney_data::volume::Region;
+
 use crate::Request;
 use crate::ctrl::{After, Cont, Ctx, Flow, MenuCtrl, SE_BACK, SE_OK, UseTail};
 use crate::items::{self, Item, SkillParam, drain_blocked, flat_dist, in_reach};
-use crate::menus::system::{extract_menu, push_msg_requests, str_cat};
+use crate::menus::system::{extract_menu, push_msg_requests};
 use crate::world::CharInfo;
+use piney_desktop::draw::kanji::slots::push_slot;
 
 fn is_drain(s: i32) -> bool {
     (2..=5).contains(&s)
@@ -79,7 +83,7 @@ fn of_item(it: Item, x: &Ctx) -> Use {
 pub(crate) fn use_instead(m: &mut MenuCtrl, x: &mut Ctx, (cat, id): (i32, i32)) -> Option<Flow> {
     let target = x.target.as_ref()?.handle;
     let (Ok(c), Ok(i)) = (i8::try_from(cat), i16::try_from(id)) else { return None };
-    if crate::menus::getitem::item_count(x, 0, cat, id) <= 0 {
+    if bag::get_item_num(&x.save.save, 0, cat, id) <= 0 {
         return None;
     }
     let it = Item { cat: c, id: i, num: 1 };
@@ -87,7 +91,7 @@ pub(crate) fn use_instead(m: &mut MenuCtrl, x: &mut Ctx, (cat, id): (i32, i32)) 
         return None;
     }
     x.req.push(Request::TargetFix(true));
-    items::del_item(x.save, 0, cat, id, 1);
+    bag::del_item(&mut x.save.save, 0, cat, id, 1);
     m.menu_status = 3;
     crate::menus::useitem::call(m, x, target, it.code(), crate::menus::useitem::Resume::AtOnce);
     Some(Flow::Done)
@@ -203,7 +207,7 @@ pub fn target_menu(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
     let cands = candidates(&u, x);
     let mut names = Vec::new();
     for c in &cands {
-        str_cat(&mut names, &c.name, 16);
+        push_slot(x.texts.volume, &mut names, &c.name);
     }
     let n = cands.len() as i16;
     m.lists[i].my = n;
@@ -214,7 +218,9 @@ pub fn target_menu(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
         m.lists[i].disp = 4;
         if is_drain(u.skill) {
             let w = &texts.target_drain_warn;
-            m.msg.open_info([Some(&w[0]), Some(&w[1]), None, None], &msg_names);
+            // Japan's has a third line.
+            let third = Some(&w[2][..]).filter(|l| !l.is_empty());
+            m.msg.open_info([Some(&w[0]), Some(&w[1]), third, None], &msg_names);
         } else {
             m.msg.open_info([Some(&texts.target_warn), None, None, None], &msg_names);
         }
@@ -233,15 +239,26 @@ pub fn target_menu(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
         let sel = m.lists[i].select.max(0) as usize;
         x.change_target(cands.get(sel));
         sub_targets(m, &u, x);
-        // The help line: "Select target you wish to use <name>."
+        // The help: "Select target you wish to use" over "<name>."; one line
+        // in Japanese, the name first.
         let what_name = match prev {
             5 => u.item.map(|it| texts.items.item_name(i32::from(it.cat), i32::from(it.id))),
             4 => u.param.as_ref().map(|p| p.name.clone()),
             _ => None,
         };
         if let Some(mut line) = what_name {
-            line.extend_from_slice(&texts.target_info[1]);
-            m.msg.disp_msg(0x100, None, [Some(&texts.target_info[0]), Some(&line), None], &msg_names);
+            let [a, b] = &texts.target_info;
+            let lines = match texts.volume.region() {
+                Region::America => {
+                    line.extend_from_slice(b);
+                    [Some(&a[..]), Some(&line[..]), None]
+                }
+                Region::Japan => {
+                    line.extend_from_slice(a);
+                    [Some(&line[..]), None, None]
+                }
+            };
+            m.msg.disp_msg(0x100, None, lines, &msg_names);
         }
         if x.pushed_cancel() {
             x.se(SE_BACK);
@@ -267,7 +284,7 @@ fn use_it(m: &mut MenuCtrl, u: &Use, x: &mut Ctx) -> Flow {
     match prev {
         5 => {
             let it = u.item.unwrap_or(Item::NONE);
-            items::del_item(x.save, 0, i32::from(it.cat), i32::from(it.id), 1);
+            bag::del_item(&mut x.save.save, 0, i32::from(it.cat), i32::from(it.id), 1);
             m.menu_status = 3;
             // ccUseItemRequest: the task stays in the call until it is over
             // (panelStatus 1 and the tail after it, `useitem::Resume`).
@@ -321,6 +338,10 @@ pub fn use_tail(m: &mut MenuCtrl, t: UseTail, x: &mut Ctx) -> Option<Cont> {
         UseTail::Woken => {
             m.still = 0;
             x.req.push(Request::Still(false));
+            // Japan's Vol. 1 looks at the skill in the same frame.
+            if x.texts.volume.first() {
+                return use_tail(m, UseTail::Wait, x);
+            }
             crate::disp::disp(m, x);
             next(UseTail::Wait)
         }

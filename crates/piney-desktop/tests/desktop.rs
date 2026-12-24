@@ -217,7 +217,7 @@ fn content_tables_read() {
     use piney_data::volume::Volume;
     use piney_desktop::content;
     // The mail is in the parts' tables: none without them (CI).
-    if !Volume::ALL.into_iter().all(piney_data::store::has_tables) {
+    if !Volume::AMERICAN.into_iter().all(piney_data::store::has_tables) {
         return;
     }
     for v in [Volume::Inf, Volume::Mut, Volume::Out, Volume::Qua] {
@@ -225,7 +225,7 @@ fn content_tables_read() {
             let mails: Vec<_> = (0..content::mail_count(v)).map(|i| content::mail(v, i, parody)).collect();
             assert!(mails.iter().enumerate().all(|(i, m)| m.no == i as i32), "{v}: NO is the index");
             let replied: Vec<usize> = (0..mails.len()).filter(|&i| mails[i].one_res.is_some()).collect();
-            if v == Volume::Inf {
+            if !v.later() {
                 assert_eq!(replied.len(), 147);
             }
             assert!(replied.iter().all(|&i| mails[i].re_flg == 1 && mails[i].two_res.is_some()), "{v}");
@@ -597,7 +597,7 @@ fn name_entry_writes_the_names() {
     let mut drawn = 0;
     let mut step = |ne: &mut NameEntry, state: &mut SaveState, b: Buttons| {
         pad.read(&Raw { buttons: b, ..Raw::default() });
-        let f = ne.step(&pad, state);
+        let f = ne.step(&pad, state, 0);
         drawn += usize::from(!f.cmds.is_empty());
         se.extend(ne.take_requests());
     };
@@ -621,7 +621,7 @@ fn name_entry_writes_the_names() {
     for b in [Buttons::CROSS, Buttons::RIGHT, Buttons::CROSS, Buttons::RIGHT, Buttons::CROSS] {
         press(&mut ne, &mut state, b);
     }
-    assert_eq!(&ne.logic().sur_name[..4], b"ABC_");
+    assert_eq!(&ne.logic().names[1][..4], b"ABC_");
     // START puts the cursor on Enter.
     press(&mut ne, &mut state, Buttons::START);
     press(&mut ne, &mut state, Buttons::CROSS);
@@ -644,7 +644,7 @@ fn name_entry_writes_the_names() {
     }
     // Nothing more once done.
     pad.read(&Raw { buttons: Buttons::CROSS, ..Raw::default() });
-    assert!(ne.step(&pad, &mut state).cmds.is_empty());
+    assert!(ne.step(&pad, &mut state, 0).cmds.is_empty());
 }
 
 /// A toy rule's mails: a letter that waits for a reply, and a notice.

@@ -29,9 +29,27 @@ impl Output {
 }
 
 #[derive(Default)]
-pub(crate) struct History(Option<Scene>, Option<glam::Mat4>, snow::Frames);
+pub(crate) struct History(Option<Scene>, Option<glam::Mat4>, snow::Frames, pub Motion);
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Motion {
+    pub enabled: bool,
+    pub unmatched: usize,
+    pub ambiguous: usize,
+    pub invalid: usize,
+    pub skinned: usize,
+    pub skinned_matched: usize,
+    pub matched: usize,
+    pub curved: usize,
+    pub turn_mdeg: u32,
+    pub travel: u32,
+}
 
 impl History {
+    pub fn visible_snow(&self) -> usize {
+        self.2.visible()
+    }
+
     pub fn capture_snow(&mut self, step: impl FnOnce() -> Frame) -> Frame {
         self.2.capture(step)
     }
@@ -44,14 +62,21 @@ impl History {
         continuous: bool,
         pair: Option<(&Frame, &Frame)>,
         camera: Option<glam::Mat4>,
-    ) -> Option<(Frame, usize, usize, usize)> {
+    ) -> Result<(Frame, usize, usize, usize), &'static str> {
+        self.3 = Motion { enabled: self.3.enabled, ..Default::default() };
         let old_camera = std::mem::replace(&mut self.1, camera);
         let previous = std::mem::replace(&mut self.0, scene);
-        if !continuous || scene.is_none() || previous != scene {
-            return None;
+        if !continuous {
+            return Err("discontinuity");
         }
-        let (old, new) = pair?;
-        pose::midpoint_with_snow(old, new, old_camera.zip(camera), &self.2)
+        if scene.is_none() {
+            return Err("ineligible");
+        }
+        if previous != scene {
+            return Err("new_scene");
+        }
+        let (old, new) = pair.ok_or("no_pair")?;
+        pose::midpoint_with_snow(old, new, old_camera.zip(camera), &self.2, &mut self.3)
     }
 }
 
@@ -72,6 +97,8 @@ pub(crate) struct Clock {
     pub fifo: bool,
     pub direct: bool,
     pub paced: bool,
+    pub steady: bool,
+    pub motion: bool,
     pub camera: bool,
     pub snow: bool,
     pub exact: bool,
@@ -84,12 +111,24 @@ pub(crate) struct Clock {
 }
 
 impl Clock {
+    pub fn bypass_wait(&self, speed: Option<crate::extra::fast::Speed>) -> bool {
+        use crate::extra::fast::Speed;
+        match speed {
+            Some(Speed::Times(_)) => !self.steady,
+            Some(Speed::Max) => true,
+            None => false,
+        }
+    }
+
     /// Canvas and presentation commands are already on the GPU queue.
     /// Hold only the request to present. Leave about 2.2 ms for OS wakeup
     /// and presentation before the next 59.94 Hz deadline. Do not move
     /// the simulation's clock if the work or a wakeup ran long.
     pub fn handoff_delay(&self, slot: Instant, ready: Instant, fast: bool) -> Duration {
-        if self.paced && !fast && self.rate == Some(Rate::Smooth) && self.missed == 0 {
+        // Fixed fast-forward still has a display deadline. Skip old slots
+        // on a hitch, but use any slack left in the current slot. An
+        // uncapped fast-forward session always keeps its old behaviour.
+        if self.paced && !fast && self.rate == Some(Rate::Smooth) && (self.steady || self.missed == 0) {
             (slot + Duration::from_micros(14_500)).saturating_duration_since(ready)
         } else {
             Duration::ZERO
@@ -150,6 +189,36 @@ mod tests {
         assert!(c.handoff_delay(t, t, true).is_zero());
         c.missed = 1;
         assert!(c.handoff_delay(t, t, false).is_zero());
+    }
+
+    #[test]
+    fn steady_keeps_fixed_speed_slots_and_recovery_on_time() {
+        use crate::extra::fast::Speed;
+        let mut c = Clock { rate: Some(Rate::Smooth), paced: true, ..Default::default() };
+        let triple = Some(Speed::Times(3));
+        assert!(c.bypass_wait(triple));
+        c.steady = true;
+        assert!(!c.bypass_wait(triple));
+        assert!(c.bypass_wait(Some(Speed::Max)));
+        let t = Instant::now();
+        c.schedule(t, 2, false);
+        let s = c.start(t + SLOT * 11).unwrap();
+        assert_eq!(c.missed, 10);
+        assert_eq!(c.handoff_delay(s, s + Duration::from_micros(4000), false), Duration::from_micros(10500));
+        assert_eq!(c.handoff_delay(s, s + SLOT, false), Duration::ZERO);
+        let mut game = Pace::default();
+        let mut ticks = 0;
+        for i in 0..600 {
+            let start = s + SLOT * i;
+            let Due::Ticks(n) = game.due(SLOT, 2.0, triple, start) else { unreachable!() };
+            ticks += n;
+            let ready = start + Duration::from_micros(if n == 2 { 12000 } else { 6800 });
+            assert_eq!(
+                ready + c.handoff_delay(start, ready, c.bypass_wait(triple)),
+                start + Duration::from_micros(14500)
+            );
+        }
+        assert_eq!(ticks, 900);
     }
 
     #[test]

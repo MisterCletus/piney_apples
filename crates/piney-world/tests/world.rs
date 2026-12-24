@@ -8,6 +8,8 @@ use piney_world::world::Request as WReq;
 use std::path::Path;
 use std::sync::Arc;
 
+use piney_battle::party::collide::Mover;
+use piney_battle::world::CharHit;
 use piney_data::archive::Archive;
 use piney_data::iso::Iso;
 use piney_input::{Pad, Raw};
@@ -151,10 +153,20 @@ fn walls_hold_him() {
     // Running east from the gate plaza for long enough to cross the town:
     // the plaza's walls stop him well short.
     let mut pos = piney_world::START_POS;
-    let mut body = piney_world::hit::Body::default();
+    let mut body = CharHit { kind: 7, height: ee::k(95.0), ..CharHit::default() };
     for _ in 0..200 {
-        let mv = [ee::k(27.5), 0, 0, ee::ONE];
-        let (_, m) = hits.hit_check(&mut body, pos, mv, ee::k(45.0), ee::k(27.5), true);
+        let mut m = [ee::k(27.5), 0, 0, ee::ONE];
+        let kite = Mover {
+            who: 0,
+            pos,
+            width: ee::k(45.0),
+            now_speed: ee::k(27.5),
+            run: true,
+            away: false,
+            dead: 0,
+            manual: false,
+        };
+        kite.check(&mut hits, piney_data::volume::Volume::Inf, &mut body, &mut m);
         pos[0] = ee::add(pos[0], m[0]);
         pos[1] = ee::add(pos[1], m[1]);
         pos[2] = hits.land(pos, LAND_MASK);
@@ -449,6 +461,37 @@ fn a_member_spoken_to_stands_facing_kite() {
     world.affect(CharId::Member(2), 0, [0; 2]);
     step(&mut world, &mut pad, Raw::default());
     assert!(!talking(&world));
+}
+
+/// A member called by his address comes in at the Chaos Gate with a called
+/// one's AI (`inviteSpc`: `inviteFlag`, no arrival line): he walks up to
+/// Kite and greets him there, once.
+#[test]
+fn a_member_called_walks_up_and_greets_kite() {
+    let Some((mut iso, archive)) = disc() else { return };
+    let save = new_game(&mut iso);
+    let mut world = World::log_in(&mut iso, archive, save).unwrap();
+    let mut pad = Pad::default();
+    for _ in 0..(FADE_FRAMES + HOLD_FRAMES + 10) {
+        step(&mut world, &mut pad, Raw::default());
+    }
+    assert_eq!(world.party_add(2), 1);
+    let ai = |w: &World| w.combat().member_rec(2).unwrap().ai.unwrap();
+    assert!(ai(&world).invite_flag);
+    assert_eq!(ai(&world).arrival_chat_cnt, -1);
+    let apart = |w: &World| {
+        let (o, k) = (w.combat().member_rec(2).unwrap().pos, w.kite().pos());
+        let d = |i: usize| f32::from_bits(o[i]) - f32::from_bits(k[i]);
+        d(0).hypot(d(1))
+    };
+    let start = apart(&world);
+    let greeted = (0..2000).find(|_| {
+        step(&mut world, &mut pad, Raw::default());
+        !ai(&world).invite_flag
+    });
+    eprintln!("greeted after {greeted:?} frames, {start} apart at first, {} then", apart(&world));
+    assert!(greeted.is_some_and(|f| f > 60), "{greeted:?}");
+    assert!(apart(&world) < 300.0 && start > 300.0);
 }
 
 /// A timed buff Kite brought from a field times out in a town: his

@@ -19,7 +19,8 @@ use crate::host::{CharRef, Host};
 use crate::ir::{Event, MAX_BLOCKS, Message, Script, Tag};
 use crate::state::{CLOSED, DONE, ScriptSave};
 use piney_data::keyed::{Disc, OwnKey, Source};
-use piney_data::volume::Volume;
+use piney_data::operate::{self, sllv64};
+use piney_data::volume::{Revision, Volume};
 
 /// Scripts and message tables by event number (0-499), and the volume
 /// they are (`volumeNum`, which the scripts and the task test). Disc data:
@@ -214,6 +215,34 @@ pub struct EventMng {
     pub act_event: i32,
 }
 
+/// What `add_operate` and `del_operate` name when they name no one
+/// operation (main 0x001b33d0, 0x001b34a0).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Operations {
+    /// The player's commands, 0 to 17.
+    Commands,
+    /// The field's own, 19 to 28.
+    Field,
+    /// All 32, in Japan's Vols. 1 and 2 (INFJ main 0x001aae70); all but one
+    /// of them is still all but one of the commands.
+    Whole,
+}
+
+impl Operations {
+    fn mask(self, num: i32, except: i32) -> u64 {
+        let all = match self {
+            Operations::Commands | Operations::Whole => 0..18,
+            Operations::Field => 19..29,
+        };
+        match (except, num) {
+            (0, 0..) => sllv64(num),
+            (0, _) if self == Operations::Whole => u64::from(u32::MAX),
+            (0, _) => all.fold(0, |mask, b| mask | sllv64(b)),
+            _ => all.filter(|&b| b != num).fold(0, |mask, b| mask | sllv64(b)),
+        }
+    }
+}
+
 impl Default for EventMng {
     fn default() -> Self {
         let mut m = EventMng {
@@ -309,33 +338,15 @@ impl EventMng {
         }
     }
 
-    /// `ccEvent::AddOperate(num, except, sf)`.
-    pub fn add_operate(&mut self, num: i32, except: i32, sf: bool) {
-        let (lo, hi) = if sf { (19, 29) } else { (0, 18) };
-        if except == 0 {
-            if num < 0 {
-                (lo..hi).for_each(|b| self.operate |= sllv64(b));
-            } else {
-                self.operate |= sllv64(num);
-            }
-        } else {
-            (lo..hi).filter(|&b| b != num).for_each(|b| self.operate |= sllv64(b));
-        }
+    /// `ccEvent::AddOperate(num, except, sf)`: operation `num` taken over by
+    /// the events, all of `of` for -1, or with `except` all of them but it.
+    pub fn add_operate(&mut self, num: i32, except: i32, of: Operations) {
+        self.operate |= of.mask(num, except);
     }
 
-    /// `ccEvent::DelOperate(num, except, sf)`.
-    pub fn del_operate(&mut self, num: i32, except: i32, sf: bool) {
-        let (lo, hi) = if sf { (19, 29) } else { (0, 18) };
-        let clear = |b: i32| (!(1u32 << (b & 31))) as i32 as i64 as u64;
-        if except == 0 {
-            if num < 0 {
-                (lo..hi).for_each(|b| self.operate &= clear(b));
-            } else {
-                self.operate &= clear(num);
-            }
-        } else {
-            (lo..hi).filter(|&b| b != num).for_each(|b| self.operate &= clear(b));
-        }
+    /// `ccEvent::DelOperate(num, except, sf)`: the same let go.
+    pub fn del_operate(&mut self, num: i32, except: i32, of: Operations) {
+        self.operate &= !of.mask(num, except);
     }
 
     /// First event point with this number.
@@ -365,12 +376,6 @@ impl EventMng {
             *p = EvPos { floor: floor as i16, block: block as i16, num, dirc, pos: [pos[0], pos[1], pos[2], 1.0] };
         }
     }
-}
-
-/// A 32-bit `sllv` sign-extended to 64 bits: the mask the game builds to
-/// test or set bit `n` of the 64-bit `operate` word.
-pub fn sllv64(n: i32) -> u64 {
-    (1u32 << (n & 31)) as i32 as i64 as u64
 }
 
 /// A town NPC entry: `1 << type & 0x18` by `sllv`, which takes the low
@@ -751,17 +756,8 @@ impl Vm {
     /// operation 9 (talk) the command target becomes `operate_target`, and
     /// talking to a registered target is intercepted too.
     pub fn check_operate<H: Host + ?Sized>(&mut self, num: i32, flag: i32, host: &mut H) -> bool {
-        if num < 0 {
-            return true;
-        }
         let m = &mut self.mng;
-        if flag == 0 && m.operate_set < 0 {
-            m.operate_set = num as i16;
-        }
-        let mut go = true;
-        if m.operate != 0 && m.operate & sllv64(num) != 0 {
-            go = false;
-        }
+        let go = operate::check(self.lib.volume, m.operate, &mut m.operate_set, num, flag == 0);
         if num == 9
             && let Some(t) = host.command_target()
         {
@@ -787,7 +783,9 @@ impl Vm {
                 }
                 Task::Awake => {
                     let game = host.game();
-                    if game.status == 5 && self.mng.enable_phase >= 4 && host.game_over() {
+                    // `compulsionGameOver`, which Japan's Vols. 1 and 2 have not.
+                    let stops = self.lib.volume.revision() >= Revision::Inf;
+                    if stops && game.status == 5 && self.mng.enable_phase >= 4 && host.game_over() {
                         self.task = Task::Top;
                         continue;
                     }
@@ -873,7 +871,7 @@ impl Vm {
     fn next_event<H: Host + ?Sized>(&mut self, host: &mut H, pass: &mut Pass) -> Option<i32> {
         let volume = self.volume();
         loop {
-            if pass.stage < 5 && volume >= 2 && self.mng.enable_phase < 0 {
+            if pass.stage < 5 && self.lib.volume.later() && self.mng.enable_phase < 0 {
                 pass.stage = 5;
                 pass.next = -1;
             }

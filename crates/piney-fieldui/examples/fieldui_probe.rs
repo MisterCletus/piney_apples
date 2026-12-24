@@ -195,6 +195,14 @@ enum Req {
         exdefense: i16,
         lowered: i16,
     },
+    /// Where Japan's Vol. 1 marks a foe: the protect break's, SetProtect's.
+    Marks {
+        handle: u32,
+        broken: Tag,
+        protect: Tag,
+    },
+    /// The camera is the eye view's.
+    Eye,
     /// A member's timed boosts (personality.temp's abilities and elements).
     Boost {
         handle: u32,
@@ -603,6 +611,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Req::Bgnum(bg) => world.game.bgnum = bg,
             Req::Trap { handle, param, skill } => traps_of.push((handle, param, skill)),
             Req::Exdef { handle, exdefense, lowered } => exdefs_of.push((handle, exdefense, lowered)),
+            Req::Marks { handle, broken, protect } => {
+                for c in world.sorted.iter_mut().filter(|c| c.handle == handle) {
+                    c.marks = piney_fieldui::world::Marks { broken: broken.0, protect: protect.0 };
+                }
+            }
+            Req::Eye => world.eye_view = true,
             Req::Boost { handle, ability, elements } => {
                 for c in world.party.iter_mut().flatten().filter(|c| c.handle == handle) {
                     c.ability = ability;
@@ -1009,15 +1023,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 }
                                 pk.extend(packets.iter().map(packet));
                             }
-                            Draw::Text { text, dx, dy, rgba, count, .. } => mt.push(format!(
-                                "[null,{},{count},{},{},[{},{},{},{}]]",
+                            Draw::Text { text, dx, dy, rgba, count, kt, .. } => mt.push(format!(
+                                "[null,{},{count},{},{},[{},{},{},{}],{}]",
                                 jstr(text),
                                 f(*dx),
                                 f(*dy),
                                 rgba[0],
                                 rgba[1],
                                 rgba[2],
-                                rgba[3]
+                                rgba[3],
+                                *kt as i32
                             )),
                             Draw::Fade { c0, c1, cnt, tcnt } => ev.push(format!("[\"fade\",{c0},{c1},{cnt},{tcnt}]")),
                             // The gate hack's animations are in the trace.
@@ -1032,22 +1047,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                             f(*sx),
                                             f(*sy)
                                         )),
-                                        MsgDraw::Text { line, text, count, dx, dy, rgba, centred } => mt.push(format!(
-                                            "[{line},{},{count},{},{},[{},{},{},{}]]",
-                                            jstr(text),
-                                            f(piney_desktop::event::message::text_dx(
-                                                *dx,
-                                                text,
-                                                *centred,
-                                                &fonts,
-                                                &save.names()
-                                            )),
-                                            f(*dy),
-                                            rgba[0],
-                                            rgba[1],
-                                            rgba[2],
-                                            rgba[3]
-                                        )),
+                                        MsgDraw::Text { line, text, kt, count, dx, dy, rgba, centred } => {
+                                            mt.push(format!(
+                                                "[{line},{},{count},{},{},[{},{},{},{}],{}]",
+                                                jstr(text),
+                                                f(piney_desktop::event::message::text_dx(
+                                                    *dx,
+                                                    text,
+                                                    *kt,
+                                                    *centred,
+                                                    &fonts,
+                                                    &save.names()
+                                                )),
+                                                f(*dy),
+                                                rgba[0],
+                                                rgba[1],
+                                                rgba[2],
+                                                rgba[3],
+                                                *kt as i32
+                                            ))
+                                        }
                                         MsgDraw::Send => {}
                                     }
                                 }
@@ -1411,7 +1430,7 @@ mod sim_card {
 
     use piney_data::volume::Volume;
     use piney_desktop::card::savesys::INDEX_SIZE;
-    use piney_desktop::card::{self, MemoryCard, PortState};
+    use piney_desktop::card::{self, MakeDirFault, MemoryCard, PortState};
 
     #[derive(Clone, Default)]
     pub struct SimPort {
@@ -1517,23 +1536,23 @@ mod sim_card {
             true
         }
 
-        fn make_dir(&mut self, port: i32) -> bool {
+        fn make_dir(&mut self, port: i32) -> Result<(), MakeDirFault> {
             let v = self.1;
             let mut p = self.port(port);
             p.dir = true;
             if p.fail_write {
                 p.files.entry(slot_path(v, 0)).or_default();
-                return false;
+                return Err(MakeDirFault::NotWritten);
             }
             for s in 0..12 {
                 p.files.insert(slot_path(v, s), vec![0; piney_desktop::card::savesys::slot_size(v)]);
             }
             if p.fail_sys {
                 p.files.entry(index_path(self.1)).or_default();
-                return false;
+                return Err(MakeDirFault::NotWritten);
             }
             p.files.insert(index_path(v), vec![0; INDEX_SIZE]);
-            true
+            Ok(())
         }
     }
 }

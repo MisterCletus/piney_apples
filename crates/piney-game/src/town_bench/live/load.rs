@@ -32,10 +32,18 @@ fn gpu_counter() -> Option<PathBuf> {
     cards.next().is_none().then_some(p)
 }
 
+fn number(text: &str, label: &str) -> String {
+    text.lines()
+        .find_map(|s| s.strip_prefix(label))
+        .and_then(|s| s.split_whitespace().next()?.parse::<u64>().ok())
+        .map(|n| n.to_string())
+        .unwrap_or_default()
+}
+
 impl Sampler {
     pub(super) fn requested() -> Option<Self> {
         let mut f = File::create_new(std::env::var_os("PINEY_LOAD_CSV")?).ok()?;
-        writeln!(f, "elapsed_ms,interval_ms,main_cpu_pct,process_cpu_pct,amd_gpu_busy_pct").ok()?;
+        writeln!(f, "elapsed_ms,interval_ms,main_cpu_pct,process_cpu_pct,amd_gpu_busy_pct,rss_kib,peak_rss_kib,available_kib,amd_vram_used_bytes,amd_gtt_used_bytes,read_bytes").ok()?;
         let (sender, receiver) = sync_channel::<Reading>(2);
         std::thread::Builder::new()
             .name("deck-counters".into())
@@ -49,15 +57,31 @@ impl Sampler {
                         .filter(|v| *v <= 100)
                         .map(|v| v.to_string())
                         .unwrap_or_default();
+                    let status = fs::read_to_string("/proc/self/status").unwrap_or_default();
+                    let mem = fs::read_to_string("/proc/meminfo").unwrap_or_default();
+                    let io = fs::read_to_string("/proc/self/io").unwrap_or_default();
+                    let device = |name: &str| {
+                        gpu.as_ref()
+                            .and_then(|p| fs::read_to_string(p.parent()?.join(name)).ok())
+                            .and_then(|s| s.trim().parse::<u64>().ok())
+                            .map(|n| n.to_string())
+                            .unwrap_or_default()
+                    };
                     let scale = 100.0 / r.wall_ms;
                     if writeln!(
                         f,
-                        "{},{:.2},{:.2},{:.2},{}",
+                        "{},{:.2},{:.2},{:.2},{},{},{},{},{},{},{}",
                         r.elapsed.as_millis(),
                         r.wall_ms,
                         scale * r.thread_ms,
                         scale * r.process_ms,
-                        busy
+                        busy,
+                        number(&status, "VmRSS:"),
+                        number(&status, "VmHWM:"),
+                        number(&mem, "MemAvailable:"),
+                        device("mem_info_vram_used"),
+                        device("mem_info_gtt_used"),
+                        number(&io, "read_bytes:")
                     )
                     .is_err()
                     {
