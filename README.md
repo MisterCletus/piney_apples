@@ -1,6 +1,6 @@
 # piney apples
 
-> **Steam Deck preview branch** — [First steps, build and Git guide](DECK.md) · [Paced results and snow experiment](FIELD-NOTES.md). The instructions below describe Toyz’s upstream releases.
+> **Steam Deck experiments** · [Camera, shadow and cache findings](deck/cache/README.md) · [Earlier tests](DECK.md) · [Project philosophy](PHILOSOPHY.md)
 
 A native port of the four .hack games for the PlayStation 2 (CyberConnect2 /
 Bandai, 2002-2003): .hack//Infection, .hack//Mutation, .hack//Outbreak and

@@ -22,3 +22,8 @@ __pycache__/
 /deck/SHA256SUMS
 /piney-apples-data/
 /deck/piney-apples-data/
+/deck/cache/results/
+/deck/cache/private/
+/deck/cache/lib/piney-build
+/deck/cache/lib/piney-game
+/deck/cache/piney-apples-data/
