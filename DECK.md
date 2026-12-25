@@ -1,12 +1,12 @@
 # Piney Deck field preview
 
-The [current Clock and Cache experiment](deck/cache/README.md) includes the camera and shadow measurements and the v37 build instructions. The shortcuts below describe the earlier field preview.
+See the [progress timeline](deck/TIMELINE.md) and [current Shadow test](deck/shadow/README.md) for the latest v37 instructions. The shortcuts below describe the earlier field preview.
 
 An independent, experimental branch of [Toyz/piney_apples](https://github.com/Toyz/piney_apples) for testing presentation on Steam Deck. The development branch starts at [ac6d185](https://github.com/Toyz/piney_apples/commit/ac6d185cf6528984ca873741ae09b4d3d7108baf), the same revision used for our baseline and GPU measurements. Toyz wrote the Modern renderer. This branch adds a choice of detail, pacing, render-only poses, timing logs and separate launch scripts. Existing licensing and attribution apply. Use your own game data.
 
 ## Which shortcut should I use?
 
-For US Infection, start with **[PlayPaced.sh](deck/PlayPaced.sh)**. It shares the Preview card with Play30 and Play60. **[PlaySnow.sh](deck/PlaySnow.sh)** adds experimental smoothing for snow and makes a one-time backup of an existing Preview card before it runs. **[PlayFromCard.sh](deck/PlayFromCard.sh)** imports a supported external save into a separate profile. See [save locations and launch instructions](deck/START-HERE.txt).
+For the historical US Infection preview, start with **[PlayPaced.sh](deck/PlayPaced.sh)**. It shares the Preview card with Play30 and Play60. **[PlaySnow.sh](deck/PlaySnow.sh)** adds experimental smoothing for snow and makes a one-time backup of an existing Preview card before it runs. **[PlayFromCard.sh](deck/PlayFromCard.sh)** imports a supported external save into a separate profile. See [save locations and launch instructions](deck/START-HERE.txt).
 
 TryPaced, TrySnow and TryCamera start in Mac Anu without a card. TryCamera keeps the camera matching but omits the paced handoff for comparison. See [the measured runs, snow code and open questions](FIELD-NOTES.md). True 16:10 output is still on the list.
 

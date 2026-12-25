@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Summarize a Cache60 redraw.csv locally. Only aggregate counts go to stdout."""
+"""Summarize Cache, Pivot or Shadow redraws locally. Only aggregate counts go to stdout."""
 import argparse
 import csv
 from collections import Counter
@@ -26,6 +26,11 @@ def analyze(rows):
         if number("finish_interval_us") > 33_000:
             counts["gaps_over_33ms"] += 1
             counts["setup_over_33ms"] += row["context"] == "setup"
+        # Before Pivot, the logger used height instead of the second
+        # ground coordinate. Only the camera metrics survive that error.
+        xy = "nearest_npc_xy" in row
+        if not xy:
+            counts["legacy_ground_rows_excluded"] += 1
         if field(row):
             counts["redraws"] += 1
             counts["missed_slots"] += number("missed_slots")
@@ -37,7 +42,8 @@ def analyze(rows):
                     counts["low_match"] += 1
                     counts["low_over_350"] += large
                     counts["low_no_new_texture"] += row["file_new"] == row["upload_new"] == "0"
-                    counts["low_with_npc_distance"] += row["nearest_npc_xz"] != ""
+                    if xy:
+                        counts["low_with_npc_distance"] += row["nearest_npc_xy"] != ""
                     counts["low_all_node_draws_matched"] += (
                         number("node_candidates") > 0 and number("node_matched") == number("node_candidates")
                     )
@@ -49,8 +55,11 @@ def analyze(rows):
                         and row["shadow_changed"] in ("0", "1")):
                     counts["shadow_pairs"] += 1
                     counts["shadow_held"] += row["shadow_changed"] == "0"
-                    if any(int(previous[k] or 0) > 0 for k in
-                           ("player_travel", "camera_travel", "camera_turn_mdeg")):
+                    camera_moved = any(int(previous[k] or 0) > 0 for k in ("camera_travel", "camera_turn_mdeg"))
+                    if camera_moved:
+                        counts["camera_motion_shadow_pairs"] += 1
+                        counts["camera_motion_shadow_held"] += row["shadow_changed"] == "0"
+                    if xy and (camera_moved or int(previous["player_travel"] or 0) > 0):
                         counts["moving_shadow_pairs"] += 1
                         counts["moving_shadow_held"] += row["shadow_changed"] == "0"
         previous = row
@@ -66,7 +75,7 @@ def main():
             try:
                 stats = analyze(csv.DictReader(source))
             except (KeyError, ValueError, TypeError) as exc:
-                parser.error(f"Run {index} needs a valid Cache60 redraw.csv ({exc})")
+                parser.error(f"Run {index} needs a valid Cache, Pivot or Shadow redraw.csv ({exc})")
         print(f"Run {index}")
         for name, value in sorted(stats.items()):
             print(f"  {name:<32} {value}")

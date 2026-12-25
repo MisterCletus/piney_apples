@@ -1,6 +1,8 @@
 # piney apples
 
-> **Steam Deck experiments** · [Camera, shadow and cache findings](deck/cache/README.md) · [Earlier tests](DECK.md) · [Project philosophy](PHILOSOPHY.md)
+> **Steam Deck · [Progress timeline](deck/TIMELINE.md) · [Run Shadow](deck/shadow/README.md) · [Pivot results](deck/shadow/PIVOT.md) · [Project philosophy](PHILOSOPHY.md)**
+>
+> **December 24, 2026** — Pivot is our preferred comparison build. Shadow adds optional shadow and character smoothing and is awaiting Deck testing. The downloads below are Toyz’s upstream releases.
 
 A native port of the four .hack games for the PlayStation 2 (CyberConnect2 /
 Bandai, 2002-2003): .hack//Infection, .hack//Mutation, .hack//Outbreak and

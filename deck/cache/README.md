@@ -1,5 +1,7 @@
 # Steam Deck camera, shadow and cache experiment
 
+**Historical results.** [Timeline](../TIMELINE.md) · [Pivot follow-up](../shadow/PIVOT.md) · [Current Shadow test](../shadow/README.md)
+
 On US .hack//Infection, the app kept its normal field schedule during all three runs. Some camera turns still jumped. **All 24 low-match decisions were followed by a repeated picture.** Every one happened when the measured camera position moved more than 350 game units in one game update.
 
 Start with [Scenery::new and midpoint_with_snow](../../crates/piney-game/src/deck/pose.rs) and [the redraw trace](../../crates/piney-game/src/town_bench/live.rs). The [tested source](https://github.com/MisterCletus/piney_apples/commit/17c4a862b15d7f3727418aef1e91f6ec3864ec81) uses [Toyz b69ceaf](https://github.com/Toyz/piney_apples/commit/b69ceaf771c37640acfbe435c46be7fb73120b21). The local binary reported f090c87. Both revisions have the same Rust sources.
@@ -18,7 +20,7 @@ The player walked through Mac Anu, turned toward the bridge near the group of th
 | Pairs evaluated for midpoint or low match | 8,993 | 10,313 | 5,948 |
 | Pairs above 350 units of camera travel | 26 | 13 | 14 |
 | Rejected for low match | 16 | 2 | 6 |
-| Comparable moving shadow pairs | 4,486 | 2,107 | 2,630 |
+| Shadow pairs with camera motion | 4,486 | 2,107 | 2,630 |
 
 The API timestamps measure app submissions. They cannot establish tearing, scanout timing or what Gamescope displayed. GPU canvas measurements exclude some transfers and final presentation. These runs do not isolate the effect of the cache on perceived smoothness.
 
@@ -26,17 +28,19 @@ The API timestamps measure app submissions. They cannot establish tearing, scano
 
 Above 350 units of travel or about 11.5 degrees of rotation, the code skips world-space matching of static scenery. A fallback compares projected model positions in both directions. When fewer than half of model draws match, the app shows the latest original immediately, then repeats it on the next slot. The camera guard alone does not force a repeat. Of 53 pairs over 350, 29 still succeeded. Of 25,201 evaluated pairs at or below 350, none failed for low match. Only two of the 24 failures exceeded the rotation limit. Camera distances in the CSV are rounded.
 
-Baseline B gives a useful reproduction at 52.20 and 58.98 seconds. The nearest display-enabled NPC was 63 horizontal units away in both samples. All four draws with node matrices matched in both, yet only 23 and 22 of 50 total draws matched. A close character can appear to stutter when the entire midpoint is lost. This distance also counts off-camera NPCs. It cannot establish that an NPC caused the jump.
+Baseline B gives a useful reproduction at 52.20 and 58.98 seconds. All four draws with node matrices matched both times, yet only 23 and 22 of 50 total draws matched. A character can appear to stutter when the entire midpoint is lost.
 
-**Next test.** Keep the scene, angle and transform checks. On large translations, count how many more static objects would match under the existing unique world-placement test. Record that counter before changing what gets drawn. Compare steady pans, wall collisions, zoom, combat cuts and teleports. Check whether the camera actually moved abruptly in the original game.
+**Correction, December 24.** The older logger paired X with height (Z). Disregard the earlier 63-unit NPC proximity estimate and horizontal player travel in Cache recordings. Pivot switched both measurements to X/Y. The updated analyzer ignores those old ground readings. Counting only camera translation or rotation independently reproduces all 9,223 moving shadow pairs.
+
+**Follow-up.** [Pivot and Strict](../shadow/PIVOT.md) tested the wider travel allowance. The current [Shadow comparison](../shadow/README.md) retains Pivot in every mode.
 
 ### Shadows, lights and world labels
 
-Across 25,186 adjacent midpoint and exact draws with comparable shadow packets, the exact draw reused the same shadow geometry and settings every time. This held for all 9,223 pairs with measurable player travel, camera travel or camera turn. The geometry typically updates at about 30 Hz while models can move at about 60 Hz. Depth tests can still change individual pixels. The comparison covers all shadow packets together, so it cannot identify a flying enemy.
+Across 25,186 adjacent midpoint and exact draws with comparable shadow packets, the exact draw reused the same shadow geometry and settings every time. This held for all 9,223 pairs with measurable camera travel or camera turn. The geometry typically updates at about 30 Hz while models can move at about 60 Hz. Depth tests can still change individual pixels. The comparison covers all shadow packets together, so it cannot identify a flying enemy.
 
-[RoomLights::step](../../crates/piney-world/src/systems/room_lights.rs) ties room light intensity to a glow pattern. Draw advances the pattern and Again holds it. The [midpoint path](../../crates/piney-game/src/deck/pose.rs) adjusts model transforms and [selected snow](../../crates/piney-game/src/deck/snow.rs). It leaves light intensity, shadow packets, ordinary sprite effects and [chat balloon UI](../../crates/piney-fieldui/src/disp.rs) at their latest game values. Those layers can move in visible steps against a smooth camera. A 30 Hz update rate does not imply 30 complete flickers per second. Both baseline runs ended their capture at six minutes. A later inspection of the dungeon may fall outside that window.
+[RoomLights::step](../../crates/piney-world/src/systems/room_lights.rs) ties room light intensity to a glow pattern. Draw advances the pattern and Again holds it. In the Cache build, the [midpoint path](../../crates/piney-game/src/deck/pose.rs) adjusts model transforms and [selected snow](../../crates/piney-game/src/deck/snow.rs). It leaves light intensity, shadow packets, ordinary sprite effects and [chat balloon UI](../../crates/piney-fieldui/src/disp.rs) at their latest game values. Those layers can move in visible steps against a smooth camera. A 30 Hz update rate does not imply 30 complete flickers per second. Both baseline runs ended their capture at six minutes. A later inspection of the dungeon may fall outside that window.
 
-A useful follow-up would track room light intensity and glow phase together, then test render-only interpolation of matched lights and speaker anchors. Retain the authored flicker, text, frame sequence, animation timing and combat logic. For shadows, match casters before projection and clipping. Clipped triangles can change order and count.
+A useful follow-up would track room light intensity and glow phase together, then test render-only interpolation of matched lights and speaker anchors. Retain the authored flicker, text, frame sequence, animation timing and combat logic. The [Shadow trial](../shadow/README.md) now matches casters before clipping. Clipped triangles can change order and count.
 
 ### Memory and area entry
 

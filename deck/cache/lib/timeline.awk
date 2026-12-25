@@ -1,7 +1,7 @@
 # Compact view for spreadsheet users. Split at context and speed boundaries.
 BEGIN {
   FS=OFS=","
-  print "start_s","context","speed","redraws","steps","midpoints","repeats","missed_slots","max_gap_ms","max_step_ms","max_render_ms","max_canvas_ms","low_match","camera_over_350","nearest_npc_xz","player_travel","node_draws_unmatched_on_midpoints","shadow_comparisons","shadow_changes","reserve_hits","reserve_saved_bytes","runtime_new_bytes","file_new_bytes","snow_midpoints"
+  print "start_s","context","speed","redraws","steps","midpoints","repeats","missed_slots","max_gap_ms","max_step_ms","max_render_ms","max_canvas_ms","low_match","camera_over_350","nearest_npc_xy","player_travel","node_draws_unmatched_on_midpoints","shadow_comparisons","shadow_changes","reserve_hits","reserve_saved_bytes","runtime_new_bytes","file_new_bytes","snow_midpoints"
 }
 function flush() {
   if (!n) return

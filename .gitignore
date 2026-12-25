@@ -27,3 +27,10 @@ __pycache__/
 /deck/cache/lib/piney-build
 /deck/cache/lib/piney-game
 /deck/cache/piney-apples-data/
+
+# Deck Shadow comparison output and locally installed programs.
+/deck/shadow/results/
+/deck/shadow/private/
+/deck/shadow/lib/piney-build
+/deck/shadow/lib/piney-game
+/deck/shadow/piney-apples-data/

@@ -1,6 +1,6 @@
 # Piney Deck field notes
 
-**Keep PlayPaced as the preferred play mode.** Use PlaySnow as an opt-in visual test. The [Play30 shortcut](deck/Play30.sh) remains available on this branch.
+At this stage, PlayPaced was preferred and PlaySnow was an opt-in visual test. See the [progress timeline](deck/TIMELINE.md) for the later decisions. The [Play30 shortcut](deck/Play30.sh) remains available on this branch.
 
 ## December 23, 2026 • Steam Deck at 3×
 
