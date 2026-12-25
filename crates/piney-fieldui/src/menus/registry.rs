@@ -7,6 +7,7 @@
 
 use piney_data::save::{by_id, offset};
 use piney_data::tables::{fieldui, registry, sjis::encode, world};
+use piney_data::volume::Revision;
 use piney_desktop::draw::kanji::dec2sjis;
 use piney_desktop::eef::from_int;
 
@@ -14,6 +15,7 @@ use crate::Request;
 use crate::ctrl::{Cont, Ctx, Flow, MenuCtrl, SE_BACK};
 use crate::menus::flag_race::wallpaper;
 use crate::menus::system::{extract_menu, item_rows};
+use crate::names::Names;
 use crate::spr::{Grid, font_type, slot_rows};
 use crate::talk::{self, MenuTail, Then};
 use crate::window::{SelectBox, disp_button, disp_scroll_bar, disp_square_tag, set_type};
@@ -300,10 +302,10 @@ fn set_bit(x: &mut Ctx, at: usize, n: i32) {
     x.save.save.set_i32(at, v as i32);
 }
 
-/// Whether this is Mutation's text building (its pieces with the number
-/// inside a line); from Outbreak on the number leads the lines.
-fn mutation(x: &Ctx) -> bool {
-    x.texts.volume == piney_data::volume::Volume::Mut
+/// Whether the number stands inside a line, as on Japan's Vol. 4 (gcmn
+/// 0x005a9960) and Mutation; from Outbreak on it leads the lines.
+fn number_inside(x: &Ctx) -> bool {
+    x.texts.volume.revision() < Revision::Out
 }
 
 /// "N items were registered" from the bag or Elf's Haven. Mutation's is
@@ -313,7 +315,7 @@ fn mutation(x: &Ctx) -> bool {
 fn registered_info(m: &mut MenuCtrl, x: &Ctx, lines: &[&str], n: i32) {
     let num = dec2sjis(x.texts.volume, n, 2, 0);
     let p = |k| crate::tables::piece(lines, k);
-    let (l0, l1) = if mutation(x) { ([p(0), num, p(1)].concat(), p(2)) } else { ([num, p(0)].concat(), p(1)) };
+    let (l0, l1) = if number_inside(x) { ([p(0), num, p(1)].concat(), p(2)) } else { ([num, p(0)].concat(), p(1)) };
     m.open_info(x, [Some(&l0), Some(&l1), None, None]);
 }
 
@@ -364,9 +366,9 @@ pub fn item_list_menu(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
             if c.bag != 0 || c.haven != 0 {
                 m.proccess += 3;
             } else if c.registered < c.listed {
-                // One line on Mutation, two from Outbreak on.
+                // One line until Outbreak, two from it on.
                 let (l0, l1) = (crate::tables::piece(s.none, 0), crate::tables::piece(s.none, 1));
-                let l1 = (!mutation(x)).then_some(&l1[..]);
+                let l1 = (!number_inside(x)).then_some(&l1[..]);
                 m.open_info(x, [Some(&l0), l1, None, None]);
                 m.proccess += 1;
             } else {
@@ -545,7 +547,7 @@ pub fn item_list_menu(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
             let p = |k| crate::tables::piece(s.count, k);
             let l0 = [p(0), dec2sjis(x.texts.volume, reg, 3, 0)].concat();
             let left = dec2sjis(x.texts.volume, all - reg, 3, 0);
-            let l1 = if mutation(x) { [p(1), left].concat() } else { [left, p(1)].concat() };
+            let l1 = if number_inside(x) { [p(1), left].concat() } else { [left, p(1)].concat() };
             let l2 = p(2);
             let names = x.save.names();
             m.msg.disp_msg(0x100, None, [Some(&l0), Some(&l1), Some(&l2)], &names);
@@ -667,7 +669,9 @@ pub fn item_list_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
     slot_rows(&mut m.setting[1]);
     let cat = page_cat(x, l.index, l.page);
     let ids = Shelf::of(cat).map_or(0, |s| s.ids);
-    let items = &x.texts.items;
+    let texts = x.texts;
+    let items = &texts.items;
+    let names = Names::listed(x, m.menu);
     let mut buf = Vec::new();
     let (mut row, mut kanji, mut seen) = (0i32, 0usize, 0i32);
     for id in (0..ids).filter(|&id| !left_out(cat, id)) {
@@ -678,8 +682,8 @@ pub fn item_list_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
         let (ic, iid) = item_of(cat, id);
         push_slot(x.texts.volume, &mut buf, &items.item_name(ic, iid));
         let c = if x.save.save.registered(cat, id) { 7 } else { 0 };
-        m.setting[kanji].set_colour(c);
-        m.item_icon.set_colour(c);
+        let rgb = names.colour(x, (ic, iid), c);
+        (m.setting[kanji].rgb, m.item_icon.rgb) = (rgb, rgb);
         m.setting[kanji].set_alpha(ka);
         m.item_icon.set_alpha(ka);
         let y = from_int((row + 8 * kanji as i32) * 20 + 112);

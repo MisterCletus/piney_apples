@@ -15,6 +15,7 @@ use crate::ctrl::{Cont, Ctx, Flow, MenuCtrl, SE_MOVE, SE_OK};
 use crate::items::{self, Item};
 use crate::menus::about_some;
 use crate::menus::system::{extract_menu, push_msg_requests};
+use crate::names::Names;
 use crate::spr::{Grid, font_type, make_num, slot_rows};
 use crate::talk::{self, MenuTail};
 use crate::window::{SelectBox, disp_scroll_bar, disp_square_tag, disp_square_w2, set_type};
@@ -453,10 +454,10 @@ fn counts(m: &mut MenuCtrl, x: &Ctx) {
     make_num(&mut m.font, 2, 99);
 }
 
-/// How far above its row an item's icon stands: at the row itself on
-/// Japan's Vols. 1 and 2.
+/// How far above its row an item's icon stands: at the row itself in
+/// Japanese.
 pub(crate) fn icon_up(x: &Ctx) -> i32 {
-    if x.texts.volume.early() { 0 } else { 2 }
+    if x.texts.volume.japan() { 0 } else { 2 }
 }
 
 /// `BuyMenuDisp`.
@@ -530,16 +531,16 @@ pub fn buy_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
     m.item_icon.set_grid(Grid::ITEM_ICONS);
     slot_rows(&mut m.setting[0]);
     let gp = x.texts.gp.clone();
+    let names = Names::listed(x, m.menu);
     for r in 0..i32::from(l.y) {
         let code = at(i32::from(l.dy) + r);
         if code < 0 {
             continue;
         }
         let c = if m.exception_disp == 2 { 0 } else { 7 };
-        m.font.set_colour(c);
-        m.item_icon.set_colour(c);
-        m.setting[0].set_colour(c);
         let (cat, id) = split(code);
+        let rgb = names.colour(x, (cat, id), c);
+        (m.font.rgb, m.item_icon.rgb, m.setting[0].rgb) = (rgb, rgb, rgb);
         m.font.set_alpha(a);
         m.font.dx = 187.0;
         m.font.dy = from_int(r * 20 + 112);
@@ -977,9 +978,9 @@ fn haven_menu(m: &mut MenuCtrl, x: &mut Ctx, h: Haven) -> Flow {
         10 if m.menu_status == 0 => {
             let k = i32::from(m.wait_count).clamp(0, help.len() as i32 - 1) as usize;
             let l = help[k].clone();
-            // Store Items shows two lines alone, Japan's Vols. 1 and 2 the
+            // Store Items shows two lines alone, the Japanese discs the
             // third of "99 of it there" too.
-            let two = h == Haven::Store && (!x.texts.volume.early() || k == 2);
+            let two = h == Haven::Store && (!x.texts.volume.japan() || k == 2);
             open_info(m, x, [Some(&l[0]), Some(&l[1]), (!two).then_some(&l[2][..])]);
             m.proccess += 1;
         }
@@ -1144,6 +1145,7 @@ pub fn item_draw_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
         let dy = i32::from(m.lists[i].dy);
         let mut buf = Vec::new();
         let (mut row, mut kanji) = (0i32, 0usize);
+        let names = Names::listed(x, m.menu);
         for (s2, &it) in list.iter().enumerate() {
             if it.cat < 0 || (s2 as i32) < dy {
                 continue;
@@ -1158,9 +1160,8 @@ pub fn item_draw_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
                 (false, true) => 7,
                 (false, false) => 0,
             };
-            m.setting[kanji].set_colour(c);
-            m.item_icon.set_colour(c);
-            m.font.set_colour(c);
+            let rgb = names.colour(x, (i32::from(it.cat), i32::from(it.id)), c);
+            (m.setting[kanji].rgb, m.item_icon.rgb, m.font.rgb) = (rgb, rgb, rgb);
             m.setting[kanji].set_alpha(ka);
             m.item_icon.set_alpha(ka);
             m.font.set_alpha(ka);

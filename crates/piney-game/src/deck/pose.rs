@@ -276,9 +276,19 @@ pub(super) fn midpoint_with_snow(
         stats.travel = travel.round() as u32;
     }
     let strict = sample(old, new, cameras, snow, stats, scenery.as_ref());
-    if stats.retry.mode == Pivot::Off || !matches!(strict, Err("low_match")) {
+    // A good overall match can still omit the skyline for one tick after
+    // a wall retracts the boom. Only retry a successful sample when the
+    // normal travel bound disabled scenery and there were unmatched draws.
+    let partial = strict.is_ok()
+        && stats.retry.partial_mode != Pivot::Off
+        && travel > STRICT_TRAVEL
+        && travel <= FOLLOW_TRAVEL
+        && stats.locked == 0
+        && stats.unmatched + stats.ambiguous + stats.invalid > 0;
+    if stats.retry.mode == Pivot::Off || (!partial && !matches!(strict, Err("low_match"))) {
         return strict;
     }
+    stats.retry.partial = partial;
     stats.retry.strict = Some(stats.matched);
     let Some(pair) = cameras else {
         stats.retry.status = "no_camera";
@@ -305,7 +315,9 @@ pub(super) fn midpoint_with_snow(
     // The observation mode pays for the same work but discards its output.
     let mut candidate = super::Motion {
         enabled: stats.enabled,
-        models: stats.models,
+        // A partial retry must leave skinned draws on the same path as the
+        // accepted original, where scenery was unavailable above 350 units.
+        models: stats.models && !partial,
         travel: stats.travel,
         turn_mdeg: stats.turn_mdeg,
         ..Default::default()
@@ -322,7 +334,14 @@ pub(super) fn midpoint_with_snow(
         stats.retry.status = "few_static";
         return strict;
     }
-    if stats.retry.mode == Pivot::Observe {
+    // For a partial match the original sample is usable. Never replace
+    // it for a tie or for fewer matched animated draws.
+    if partial && (candidate.matched <= stats.matched || candidate.skinned_matched < stats.skinned_matched) {
+        stats.retry.status = "no_gain";
+        return strict;
+    }
+    let choice = if partial { stats.retry.partial_mode } else { stats.retry.mode };
+    if choice == Pivot::Observe {
         stats.retry.status = "would_show";
         return strict;
     }
@@ -591,6 +610,45 @@ mod tests {
                 })
                 .collect(),
         )
+    }
+
+    #[test]
+    fn partial_scenery_retry_keeps_the_control_and_requires_a_stable_target() {
+        use super::super::{Motion, Pivot, Retry};
+        use glam::{Mat4 as M, Vec3};
+        let p = piney_world::draw::screen(&piney_world::camera::VIEW_SCREEN);
+        let b = p * M::from_translation(Vec3::X * 592.);
+        let mixed = |camera, x| {
+            let mut f = follow_scene(camera, 2);
+            f.cmds.extend((3..6).map(|id| draw(id, x)));
+            f
+        };
+        let old = mixed(p, 0.);
+        let new = mixed(b, 5.);
+        let run = |partial_mode, target_travel| {
+            let mut stats = Motion {
+                enabled: true,
+                models: true,
+                retry: Retry { mode: Pivot::Show, partial_mode, target_travel, ..Default::default() },
+                ..Default::default()
+            };
+            let frame = midpoint_with_snow(&old, &new, Some((p, b)), &Default::default(), &mut stats).unwrap().0;
+            (frame, stats)
+        };
+        let (control, c) = run(Pivot::Off, Some(0.));
+        assert_eq!(c.matched, 3);
+        let (observe, o) = run(Pivot::Observe, Some(0.));
+        assert_eq!(control, observe);
+        assert!(o.retry.partial && o.retry.status == "would_show");
+        assert_eq!(o.retry.candidate, Some(5));
+        let (show, m) = run(Pivot::Show, Some(0.));
+        assert_ne!(control, show);
+        assert!(m.retry.partial && m.retry.status == "shown");
+        assert_eq!((m.matched, m.locked, m.skinned_matched), (5, 2, 3));
+        assert_eq!(run(Pivot::Show, None).0, control);
+        assert_eq!(run(Pivot::Show, Some(101.)).0, control);
+        assert_eq!(old, mixed(p, 0.));
+        assert_eq!(new, mixed(b, 5.));
     }
 
     #[test]

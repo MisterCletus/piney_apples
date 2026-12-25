@@ -12,6 +12,7 @@ use crate::ctrl::{After, Cont, Ctx, Flow, MenuCtrl, SE_BACK, SE_OK};
 use crate::items::Item;
 use crate::menus::getitem::sleep_others;
 use crate::menus::system::{extract_menu, push_msg_requests};
+use crate::names::Names;
 use crate::spr::{font_type, make_num, slot_rows};
 use crate::talk::{self, TalkReq};
 use crate::window::{SelectBox, disp_square, disp_square_sb, disp_target};
@@ -99,10 +100,10 @@ fn checked(m: &mut MenuCtrl, x: &mut Ctx) -> bool {
 }
 
 /// `OpenInfo(help[k]'s pieces, 0, grp, msg)`: the voice asked when `voice`.
-/// Japan's Vols. 1 and 2 write two lines, the others three.
+/// The Japanese discs write two lines, the others three.
 fn info(m: &mut MenuCtrl, x: &mut Ctx, k: usize, voice: bool, change: bool) {
     let h = x.texts.fountain.help.get(k).cloned().unwrap_or_default();
-    let third = (!x.texts.volume.early()).then_some(&h[2][..]);
+    let third = (!x.texts.volume.japan()).then_some(&h[2][..]);
     let lines = [Some(&h[0][..]), Some(&h[1][..]), third, None];
     if change {
         m.change_info(x, lines);
@@ -665,6 +666,7 @@ pub fn fountain_menu_disp2(m: &mut MenuCtrl, x: &mut Ctx) {
     let mut rows = Vec::new();
     let mut shown: i16 = 0;
     let fr = x.frame_rate;
+    let names = Names::listed(x, m.menu);
     for (s, it) in throwables(x).into_iter().enumerate() {
         if (s as i16) < l.dy {
             continue;
@@ -678,6 +680,8 @@ pub fn fountain_menu_disp2(m: &mut MenuCtrl, x: &mut Ctx) {
                 fr,
             );
         }
+        let rgb = names.colour(x, (i32::from(it.cat), i32::from(it.id)), 7);
+        (m.kanji.rgb, m.font.rgb) = (rgb, rgb);
         m.font.set_alpha(a);
         m.font.dx = 161.0;
         m.font.dy = f32::from(shown * 20 + 114);

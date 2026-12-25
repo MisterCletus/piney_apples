@@ -15,10 +15,6 @@ use crate::volume::{Game, Volume};
 pub const WORDPARAM_SIZE: u32 = 0x30;
 /// `sizeof(EVENTAREA_INFO)`.
 pub const EVENTAREA_INFO_SIZE: u32 = 0x54;
-/// The row count `WORLD_MAN::IsProtectArea`, `GetEventAreaInfo` and
-/// `GetWordParamFromEvCode` search in Infection, a constant in their code
-/// ([`AreaTables::search`]: 127 from Mutation on).
-pub const EVENT_AREA_SEARCH: usize = 126;
 /// A `WORDPARAM` or `EVENTAREA_INFO` field that says nothing (`dungeonSize`
 /// uses 0).
 pub const UNSET: i32 = 255;
@@ -186,13 +182,14 @@ impl AreaTables {
     }
 
     /// The rows `GetEventAreaInfo`, `IsProtectArea` and
-    /// `GetWordParamFromEvCode` search, a constant in their code: 126 in
-    /// Infection, 127 from Mutation on (whose 127th row is area 126).
+    /// `GetWordParamFromEvCode` search, a constant in their code and every
+    /// row there is: 126 through Japan's Vol. 3, 127 from Mutation on
+    /// (whose 127th row is area 126).
     pub fn search(&self) -> usize {
-        if self.substitutes.is_empty() { EVENT_AREA_SEARCH } else { 127 }
+        self.events.len()
     }
 
-    /// From Mutation on, the record the lookups return in place of the
+    /// From Japan's Vol. 3 on, the record the lookups return in place of the
     /// table's (MUT `GetEventAreaInfo(n)` 0x001b1fe0 and the others): area
     /// 71's while `flag71` ([`flag71`]), area 47's from volume 3 on
     /// (`volumeNum`).
@@ -302,14 +299,15 @@ impl AreaCode {
     /// `WORLD_MAN.dungeonType[0..1]` (+0x34) as `SetDungeonTypeFromField`
     /// (0x0019cf50) sets them at the end of `SimGenerateCode`, which first
     /// sets `dungeonType[0]` to 0, by the volume's rule
-    /// ([`AreaTables::dungeon_rule`]); `save_flag` is the save flag the
-    /// rule names (Infection's crisis byte, a story bit from Mutation on).
+    /// ([`AreaTables::dungeon_rule`]), which reads one of the save's
+    /// `flags` (Infection's crisis byte, a story bit from Mutation on).
     /// The function leaves `dungeonType[1]` alone outside field type 4;
     /// this gives 0 there, the value of a fresh `WORLD_MAN`.
-    pub fn dungeon_type(&self, tables: &AreaTables, save_flag: bool) -> [u8; 2] {
+    pub fn dungeon_type(&self, tables: &AreaTables, flags: AreaFlags) -> [u8; 2] {
         let flag =
             if self.event != 0 { tables.event_area_info(self.event, self.flag71).map_or(0, |e| e.flag) } else { 0 };
-        tables.dungeon_rule().types(self.attrs.field_type as u32, self.event, flag, save_flag)
+        let rule = tables.dungeon_rule();
+        rule.types(self.attrs.field_type as u32, self.event, flag, rule.save_flag_in(flags))
     }
 
     /// `game.field` for this area in `ccGame::ChangeScene` terms: the story
@@ -344,6 +342,34 @@ pub enum Go {
 /// words read: byte 0x5bc7, bit 6.
 pub fn flag71(save: &crate::save::SaveData) -> bool {
     save.u8(0x5bc7) & 0x40 != 0
+}
+
+/// What `GO` and the areas read of the story in the save.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AreaFlags {
+    /// `saveData.crisis`.
+    pub crisis: bool,
+    /// Event 314's flag (`saveData+0x5ec8` bit 62), set by Quarantine's
+    /// ending: no area is hacked any more. America's Mutation on.
+    pub healed: bool,
+    /// [`flag71`].
+    pub flag71: bool,
+}
+
+impl AreaFlags {
+    pub fn of(tables: &AreaTables, save: &crate::save::SaveData) -> AreaFlags {
+        let rule = tables.dungeon_rule();
+        AreaFlags {
+            crisis: save.u8(crate::save::offset::CRISIS) != 0,
+            healed: matches!(rule.save_flag, crate::dungeon::SaveFlag::RandomPath { .. }) && rule.save_flag_of(save),
+            flag71: flag71(save),
+        }
+    }
+
+    /// The crisis alone, for a start with no save to read.
+    pub fn in_crisis(crisis: bool) -> AreaFlags {
+        AreaFlags { crisis, ..AreaFlags::default() }
+    }
 }
 
 /// `WORLD_MAN::GetFieldAttrb()` (main 0x001a3830): the enemy list type
@@ -674,8 +700,8 @@ mod tests {
         assert_eq!(t.volume.number(), elf.i32(VOLUME_NUM).unwrap());
     }
 
-    /// Each volume's tables carry its own `volumeNum`; from Mutation on
-    /// areas 71 and 47 have substitutes. Japan's Vol. 1 has six keywords
+    /// Each volume's tables carry its own `volumeNum`; from Japan's Vol. 3
+    /// on areas 71 and 47 have substitutes. Japan's Vol. 1 has six keywords
     /// fewer.
     #[test]
     fn the_four_volumes() {
@@ -688,7 +714,7 @@ mod tests {
             assert_eq!(t.volume, v);
             assert_eq!(t.words.len(), if v.first() { 299 } else { 305 });
             let subs: Vec<i32> = t.substitutes.iter().map(|e| e.code).collect();
-            assert_eq!(subs, if v.later() { vec![71, 47] } else { vec![] });
+            assert_eq!(subs, if v.after_inf() { vec![71, 47] } else { vec![] });
         }
         // Quarantine renames one keyword, slot b's 100.
         assert_eq!(AreaTables::of(Volume::Out).word(1, 100).unwrap().text, "Vengeful");
@@ -805,7 +831,7 @@ mod tests {
         assert_eq!(ev_area(q, ENDING_AREA, 0, false), EvArea::Number(ENDING_AREA));
         // Area 94's Howling is not a keyword in Infection.
         assert_eq!(story_area_code(&t, 94, false), None);
-        assert_eq!(r.dungeon_type(&t, false), [0, 0]);
+        assert_eq!(r.dungeon_type(&t, AreaFlags::default()), [0, 0]);
     }
 
     #[test]

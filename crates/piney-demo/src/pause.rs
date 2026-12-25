@@ -13,7 +13,7 @@ use piney_desktop::draw::font;
 use piney_desktop::draw::sprite::Sprite;
 use piney_desktop::draw::view::LayerView;
 
-use crate::fade::ScFade;
+use piney_desktop::draw::fade::ScFade;
 
 /// `EntryFade(1, 0, 0x58000000, 0, 0, 512, 384)` on `ccGame.fade`.
 pub const FADE_TIME: i16 = 1;
@@ -89,10 +89,9 @@ pub struct Pause {
 }
 
 /// The mother's test (INF 0x00167d28): a playing mode, `pauseFlag` clear,
-/// no controller. Japan's Vols. 1 and 2 have no pause: their
-/// mother goes on.
+/// no controller. The Japanese discs have no pause: their mother goes on.
 pub fn starts(volume: Volume, playing: bool, pause_flag: bool, plugged: bool) -> bool {
-    !volume.early() && playing && !pause_flag && !plugged
+    !volume.japan() && playing && !pause_flag && !plugged
 }
 
 /// The size of a cell of the pause's two types (`ccFont::SetType`).
@@ -105,7 +104,7 @@ impl Pause {
     /// entered on `fade`, then the loop's first frame.
     pub fn begin(texts: [Vec<u8>; 2], fade: ScFade, plugged: bool, push: u32) -> (Pause, Frame) {
         let mut p = Pause { state: State::Held, fade, element: -1, texts };
-        p.element = p.fade.entry_fade(FADE_TIME, 0, FADE_COLOUR);
+        p.element = p.fade.entry(FADE_TIME, 0, FADE_COLOUR);
         let mut f = p.frame(plugged, push);
         f.calls.splice(0..0, [Call::FlipOff, Call::StillDown, Call::SleepAll, Call::SleepEvent]);
         (p, f)
@@ -145,7 +144,7 @@ impl Pause {
             let (dx, dy) = at(0, 18.0, 16.0);
             f.texts.push(Text { text: self.texts[1].clone(), kind: 0, dx, dy });
             if push & START != 0 {
-                if let Some(e) = usize::try_from(self.element).ok().and_then(|i| self.fade.elm.get_mut(i)) {
+                if let Some(e) = usize::try_from(self.element).ok().and_then(|i| self.fade.elems.get_mut(i)) {
                     e.status = 0;
                 }
                 f.calls.push(Call::WakeAll);
@@ -216,6 +215,6 @@ mod tests {
         assert_eq!((f.calls.as_slice(), f.tasks), ([Call::WakeAll].as_slice(), false));
         let f = p.frame(true, 0);
         assert_eq!((f.calls.as_slice(), f.tasks, f.event), ([Call::FlipOn, Call::WakeEvent].as_slice(), true, true));
-        assert!(p.over() && p.fade.elm.iter().all(|e| e.status == 0));
+        assert!(p.over() && p.fade.elems.iter().all(|e| e.status == 0));
     }
 }

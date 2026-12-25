@@ -8,7 +8,7 @@ starting with .hack//Infection. One file per entry under
 Code says what; the worklog says *how we found out* and *why it is that way*.
 The [reference](docs/README.md) says what is true now.
 
-751 entries: audio 58, battle 201, build 79, content 9, decomp 48, disc 10, engine 80, format 20, iop 4, render 159, save 37, script 75, test 327, tooling 93, ui 157, video 21, volumes 160, world 225. 221 entries still have open questions - [listed below](#still-open).
+762 entries: audio 58, battle 203, build 80, content 11, decomp 48, disc 10, engine 84, format 20, iop 4, render 161, save 38, script 77, test 329, tooling 93, ui 161, video 21, volumes 167, world 226. 216 entries still have open questions - [listed below](#still-open).
 
 | # | Entry | Date | Area |
 | ---: | --- | --- | --- |
@@ -763,21 +763,27 @@ The [reference](docs/README.md) says what is true now.
 | 749 | [Japan's Vol. 1 in the launcher, a build for each region](worklog/0749-japan-s-vol-1-in-the-launcher-a-build-for-each-region.md) | 2026-12-24 | volumes, build, save |
 | 750 | [Japan's Vol. 2: its tables and rules, held against its own code](worklog/0750-japan-s-vol-2-its-tables-and-rules-held-against-its-own-code.md) | 2026-12-24 | volumes, battle, world, tooling |
 | 751 | [Japan's Vol. 2 is played: its story, its saves and the launcher](worklog/0751-japan-s-vol-2-is-played-its-story-its-saves-and-the-launcher.md) | 2026-12-24 | volumes, save, build |
+| 752 | [The upgrade indicator - what it compares, and why by price](worklog/0752-the-upgrade-indicator-what-it-compares-and-why-by-price.md) - *corrected by [753](worklog/0753-the-upgrade-hints-as-a-rule-on-a-hook-any-rule-may-use.md)* | 2026-12-25 | ui |
+| 753 | [The upgrade hints as a rule, on a hook any rule may use](worklog/0753-the-upgrade-hints-as-a-rule-on-a-hook-any-rule-may-use.md) | 2026-12-25 | ui, engine |
+| 754 | [Japan's Vol. 3: its tables, and its program's own rules](worklog/0754-japan-s-vol-3-its-tables-and-its-program-s-own-rules.md) | 2026-12-25 | volumes, content, engine |
+| 755 | [The crisis, the world after the ending, and what else America's discs did that the port did not](worklog/0755-the-crisis-the-world-after-the-ending-and-what-else-america.md) | 2026-12-25 | world, volumes, script |
+| 756 | [Japan's Vol. 3 is played: its saves and the launcher](worklog/0756-japan-s-vol-3-is-played-its-saves-and-the-launcher.md) | 2026-12-25 | volumes, save, build |
+| 757 | [Tsukasa, Subaru and Sora can join on Quarantine](worklog/0757-tsukasa-subaru-and-sora-can-join-on-quarantine.md) | 2026-12-25 | battle, volumes, ui |
+| 758 | [Japan's Vol. 4 is played, and all eight discs with it](worklog/0758-japan-s-vol-4-is-played-and-all-eight-discs-with-it.md) | 2026-12-25 | volumes, content, test |
+| 759 | [Every scene's effects, on every disc, against its own code](worklog/0759-every-scene-s-effects-on-every-disc-against-its-own-code.md) | 2026-12-25 | render, volumes, test |
+| 760 | [The Japanese port's questions that later work had answered](worklog/0760-the-japanese-port-s-questions-that-later-work-had-answered.md) | 2026-12-25 | volumes, script, battle |
+| 761 | [Rules can have options: a switch, a number within limits, a named choice](worklog/0761-rules-can-have-options-a-switch-a-number-within-limits-a.md) | 2026-12-25 | ui, engine |
+| 762 | [The shadow volumes cost two fifths less: each vertex worked out once, and no render graph to build](worklog/0762-the-shadow-volumes-cost-two-fifths-less-each-vertex-worked.md) | 2026-12-25 | render, engine |
 
 ## Still open
 
-- [745. The remaining tools and harnesses run on Japan's Vol. 1](worklog/0745-the-remaining-tools-and-harnesses-run-on-japan-s-vol-1.md) - the staff roll's layout on Vol.
-- [730. How the enemies of Japanese Vol. 1 decide, move and strike](worklog/0730-how-the-enemies-of-japanese-vol-1-decide-move-and-strike.md) - how they are made on Vol.
-- [728. The effects and first spells of Japanese Vol. 1, by its own rules](worklog/0728-the-effects-and-first-spells-of-japanese-vol-1-by-its-own.md) (3 questions) - the elements of the spells of levels 3 and 4 on Vol.
+- [758. Japan's Vol. 4 is played, and all eight discs with it](worklog/0758-japan-s-vol-4-is-played-and-all-eight-discs-with-it.md) - which voice lines of EVVOL4S.BIN no message plays, and what they were for (one is at 0x1371000)
+- [752. The upgrade indicator - what it compares, and why by price](worklog/0752-the-upgrade-indicator-what-it-compares-and-why-by-price.md) - how the ordering reads in play on the rare trade-off pieces; whether the upper brackets' wider colouring (the...
 - [726. The party of Japanese Vol. 1 thinks and fights by its own rules](worklog/0726-the-party-of-japanese-vol-1-thinks-and-fights-by-its-own.md) - the enemies of Vol.
-- [725. Kite and the town's other players on Japanese Vol. 1](worklog/0725-kite-and-the-town-s-other-players-on-japanese-vol-1.md) - how the party's AI behaves on Vol.
-- [724. Japanese Vol. 1's event scripts by its own rules](worklog/0724-japanese-vol-1-s-event-scripts-by-its-own-rules.md) (2 questions) - How Kite's own walk, collision and camera differ on Vol.
-- [722. Japanese Vol. 1 boots into its first town](worklog/0722-japanese-vol-1-boots-into-its-first-town.md) (3 questions) - the 27 instructions of Vol.
 - [721. Japanese Vol. 1's tables, from its own disc alone](worklog/0721-japanese-vol-1-s-tables-from-its-own-disc-alone.md) (2 questions) - which of Vol.
-- [720. A disc is a game, a region and a revision of the engine](worklog/0720-a-disc-is-a-game-a-region-and-a-revision-of-the-engine.md) - which of the rules behind later() Japanese Vol.
-- [719. The Japanese discs against American Infection: the oldest engine and the nearest](worklog/0719-the-japanese-discs-against-american-infection-the-oldest.md) (2 questions) - where Japanese Vol.
+- [719. The Japanese discs against American Infection: the oldest engine and the nearest](worklog/0719-the-japanese-discs-against-american-infection-the-oldest.md) - how many of Vol.
 - [716. Modern, a second renderer with the meshes kept on the graphics card](worklog/0716-modern-a-second-renderer-with-the-meshes-kept-on-the.md) (2 questions) - what a frame costs a real graphics card: every time here is the CPU's
-- [715. What is on the four discs and never shown](worklog/0715-what-is-on-the-four-discs-and-never-shown.md) (3 questions) - which voice lines no message plays
+- [715. What is on the four discs and never shown](worklog/0715-what-is-on-the-four-discs-and-never-shown.md) (2 questions) - which voice lines no message plays
 - [711. The licences of everything built in, shown in the launcher and shipped with it](worklog/0711-the-licences-of-everything-built-in-shown-in-the-launcher.md) - whether the Windows step of release.yml writes the file as it should: it runs for the first time with the next release.
 - [708. Where a frame's time goes: the PS2's float addition, the shadows and the vertices](worklog/0708-where-a-frame-s-time-goes-the-ps2-s-float-addition-the.md) - what the GPU itself takes a frame, and what NVIDIA's or AMD's driver adds to the encode: both need a run on a real one
 - [681. Asset names as handles, slice 1: the executables' CCS names as constants, the per-frame lookups resolved once](worklog/0681-asset-names-as-handles-slice-1-the-executables-ccs-names-as.md) (2 questions) - where each of the 137 port-only names comes from: built at run time, a pattern, a substring, or disc data
@@ -979,11 +985,11 @@ The [reference](docs/README.md) says what is true now.
 - [292. Key items were never used: the Key Items menu's use call, and the epitaphs' pages](worklog/0292-key-items-were-never-used-the-key-items-menu-s-use-call-and.md) (2 questions) - The Ryu Books (273-280): ccStartThread(ccThBook, 35, 0x1000) and the steps after it (BookStart, CloseChat, WaitBook)...
 - [291. Open questions after the triage: the later volumes](worklog/0291-open-questions-after-the-triage-the-later-volumes.md) (14 questions) - (volumes) #198, #218, #220: the functions voldiff marks changed (296 on Mutation, 561 on Outbreak, 565 on Quarantine...
 - [290. Open questions after the triage: the save](worklog/0290-open-questions-after-the-triage-the-save.md) (7 questions) - #246: what each eventStatus index counts; it belongs to the scripts that use it.
-- [289. Open questions after the triage: sound, voices and movies](worklog/0289-open-questions-after-the-triage-sound-voices-and-movies.md) (35 questions) - (volumes) #203: Outbreak's and Quarantine's ccVoiceRequest cases; #227 leaves their spcVoiceData to be checked.
+- [289. Open questions after the triage: sound, voices and movies](worklog/0289-open-questions-after-the-triage-sound-voices-and-movies.md) (32 questions) - (volumes) #203: Outbreak's and Quarantine's ccVoiceRequest cases; #227 leaves their spcVoiceData to be checked.
 - [288. Open questions after the triage: menus, the desktop and the text](worklog/0288-open-questions-after-the-triage-menus-the-desktop-and-the.md) (49 questions) - (volumes) #94: the later volumes' staff rolls (stfroll2-4) are not tried; GAPS.md lists Quarantine's staff roll as its...
 - [287. Open questions after the triage: the event scripts and their hosts](worklog/0287-open-questions-after-the-triage-the-event-scripts-and-their.md) (23 questions) - #11: which story areas Infection itself can reach; derivable from the scripts' gate_add (docs/engine/events.md, ops 89...
 - [286. Open questions after the triage: battle](worklog/0286-open-questions-after-the-triage-battle.md) (50 questions) - (volumes) #21: whether ccRegisterDifficultyEnemy matches on the other volumes; read on all four (#275), never run in...
 - [285. Open questions after the triage: towns, fields and dungeons](worklog/0285-open-questions-after-the-triage-towns-fields-and-dungeons.md) (53 questions) - (volumes) #206: where Mutation's and Outbreak's idolItemList44 is; neither candidate reads like Infection's.
-- [284. Open questions after the triage: the effects and the streams' effect tasks](worklog/0284-open-questions-after-the-triage-the-effects-and-the-streams.md) (51 questions) - (volumes) #280, #281: Outbreak's and Quarantine's sqrt.s in the distance fade and their one-ulp float differences...
+- [284. Open questions after the triage: the effects and the streams' effect tasks](worklog/0284-open-questions-after-the-triage-the-effects-and-the-streams.md) (50 questions) - (volumes) #280, #281: Outbreak's and Quarantine's sqrt.s in the distance fade and their one-ulp float differences...
 - [283. Open questions after the triage: the draw path](worklog/0283-open-questions-after-the-triage-the-draw-path.md) (56 questions) - #17: the DMA order of the matrix, material and model packets (docs/engine/render.md Unknown).
 - [282. Open questions after the triage: the disc, the formats, the engine core and the tools](worklog/0282-open-questions-after-the-triage-the-disc-the-formats-the.md) (43 questions) - #4: the EE encodings the game never uses (the debug and performance-counter moves, rsqrt.s, max.s/min.s, vrnext/vrget...

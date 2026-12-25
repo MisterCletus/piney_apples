@@ -74,7 +74,7 @@ AI_LAYOUT = [
 AI_LAYOUT = [(n, volume.ai_at(off), f) for n, off, f in AI_LAYOUT]    # Infection's offsets, on the volume
 if FIRST:                           # no levelOld: "-", kept as the world has it
     AI_LAYOUT = [(n, off, "-" if n == "levelOld" else f) for n, off, f in AI_LAYOUT]
-if volume.LATER:      # Mutation's new fields: the biggest recent hit, the biggest hit, the
+if volume.AFTER_INF:  # Mutation's new fields: the biggest recent hit, the biggest hit, the
     AI_LAYOUT += [("hitRecent", 0x9A, "<h"), ("hitMax", 0x9C, "<h"),   # attack command's target
                   ("cmdAttackTarget", 0x24, "C")]
 # ccSpcChar / ccFellow fields: actNum targetChar moveFlag nowSpeed cycle distTg SpcListNum
@@ -414,9 +414,9 @@ class AiGame(AiMemory):
         m.store(self.p_player, 4, self.va(gm["player"]) if gm["player"] >= 0 else 0)
         g.put(self.g_pgride, "<i", gm["pg_ride_flag"])
         for id_, (skills, items) in w["lists"].items():
-            g.put(TB.SAVE + 0x1EC4 + 40 * id_, "<20h", *skills)
+            g.put(volume.skill_list_at(TB.SAVE, TB.SAVE2, id_), "<20h", *skills)
             for j, (i, cat, n) in enumerate(items):
-                g.put(TB.SAVE + 0x30 + 160 * id_ + 4 * j, "<hbb", i, cat, n)
+                g.put(volume.item_list_at(TB.SAVE, TB.SAVE2, id_) + 4 * j, "<hbb", i, cat, n)
         for k, ai in w["ais"].items():
             m.mem[AIS + 0x400 * k + TEXT:AIS + 0x400 * k + TEXT + 0x50] = bytes(0x50)
             self.put_ai(k, ai)
@@ -453,7 +453,7 @@ class AiGame(AiMemory):
         for id_ in w["lists"]:
             v = []
             for j in range(40):
-                v += list(g.get(TB.SAVE + 0x30 + 160 * id_ + 4 * j, "<hbb"))
+                v += list(g.get(volume.item_list_at(TB.SAVE, TB.SAVE2, id_) + 4 * j, "<hbb"))
             items[str(id_)] = v
         return {"ret": ret, "rand": g.rand_now(), "calls": self.calls,
                 "ais": {str(k): self.read_ai(k) for k in w["ais"]}, "sys": self.read_sys(), "spc": spc,
@@ -647,9 +647,9 @@ class PartyChecks:
         b, tb, data = self.b, self.tb, self.data
         chars = []
         nparty = nparty if nparty is not None else rnd.choice((1, 2, 3, 3, 3, 3))
-        ids = [0] + rnd.sample(range(1, 18), 2)
+        ids = [0] + rnd.sample(range(1, volume.MEMBERS), 2)
         if rnd.random() < 0.1:
-            ids[0] = rnd.randrange(1, 18)
+            ids[0] = rnd.randrange(1, volume.MEMBERS)
         members = []
         for n in range(nparty):
             pc = tb.rnd_pc(b, data, rnd)
@@ -664,7 +664,7 @@ class PartyChecks:
             chars.append(pc)
         if rnd.random() < 0.15:           # a party member off the party
             pc = tb.rnd_pc(b, data, rnd)
-            pc.id = rnd.choice([i for i in range(18) if i not in ids[:nparty]])
+            pc.id = rnd.choice([i for i in range(volume.MEMBERS) if i not in ids[:nparty]])
             pc.type = rnd.choice((4, 2, 6))
             pc.party_flag = rnd.choice((0, 1))
             chars.append(pc)
@@ -749,7 +749,7 @@ class PartyChecks:
         return {"chars": chars, "pcs": pcs, "enes": enes, "ents": ents, "party": party, "game": game,
                 "lists": lists, "ais": ais, "sys": sys_,
                 "globals": [rnd.randrange(-1, 50), rnd.randrange(-1, 5), rnd.randrange(-1, 5),
-                            rnd.choice((0, 0, 0, rnd.randrange(1, 18)))],
+                            rnd.choice((0, 0, 0, rnd.randrange(1, volume.MEMBERS)))],
                 "rand": rnd.getrandbits(64),
                 "hit": [rnd.choice((F_M1, F_M1, fl(0.5), 0)) for _ in range(rnd.randrange(0, 20))],
                 "goal": [rnd.choice((0, 1)) for _ in range(rnd.randrange(0, 6))]}
@@ -768,7 +768,7 @@ class PartyChecks:
         r = rnd.randrange
         f = lambda: fl(rnd.uniform(0, 5000))       # noqa: E731
         return [flags, r(0, 6), r(0, 6), r(0, 6), r(0, 6), rnd.choice((0, 90, 180, r(0, 100000))),
-                ch.id if rnd.random() < 0.9 else r(0, 18), key, rnd.choice([-1] + keys), rnd.choice([-1] + keys),
+                ch.id if rnd.random() < 0.9 else r(0, volume.MEMBERS), key, rnd.choice([-1] + keys), rnd.choice([-1] + keys),
                 r(0, 5), rnd.choice((-1, -1, 5, 16, 99, 11, 3, 9, r(0, 20))), rnd.choice((-1, r(0, 20))),
                 rnd.choice((r(150, 200), r(0, 304))), r(-1, 100), r(-1, 200), r(0, 1000), r(0, 50), r(0, 100),
                 r(0, 100), r(0, 100), r(0, 10), r(0, 10), r(0, 8), r(0, 8), r(0, 5), r(0, 5), r(0, 5),
@@ -776,7 +776,7 @@ class PartyChecks:
                 rnd.choice((f(), fl(3500.0), fl(1750.0))), f(), rnd.choice((f(), fl(rnd.uniform(0, 300)))), f(),
                 r(0, 10), r(0, 10), r(0, 10), rnd.choice((ch.level, ch.level - 1, ch.level + 1, r(0, 100))),
                 f(), f(), f(), f(), [f() for _ in range(4)], [f() for _ in range(4)], rnd.choice((0, 1)), entry] + (
-                    [] if not volume.LATER else
+                    [] if not volume.AFTER_INF else
                     [rnd.choice((0, 0, r(0, 300), r(0, 3000))), rnd.choice((0, r(0, 300), r(0, 3000))),
                      rnd.choice([-1] + keys)])
 
@@ -839,7 +839,7 @@ def make_checks(pc):
     def item_first_arg(rnd, w, me):
         """From Mutation on the cures' and ResurrectSPC's argument: the item
         before the skill."""
-        v = rnd.choice((0, 0, 1)) if volume.LATER else 0
+        v = rnd.choice((0, 0, 1)) if volume.AFTER_INF else 0
         return [v], [v], None
 
     def sid_arg(pool):
@@ -853,7 +853,7 @@ def make_checks(pc):
         report, 2 report with the SP alone)."""
         def f(rnd, w, me):
             s = rnd.choice(pool(rnd))
-            chk = rnd.choice((0, 0, 1, 2)) if volume.LATER else 0
+            chk = rnd.choice((0, 0, 1, 2)) if volume.AFTER_INF else 0
             return [s, chk], [s, chk], None
         return f
 
@@ -887,7 +887,7 @@ def make_checks(pc):
     def rate_or_flag(rnd):
         """CheckNeedHealing's and CheckHealParty's argument: Infection's flag
         (a2), from Mutation on a rate in f12: (for the probe, for a2, f12)."""
-        if not volume.LATER:
+        if not volume.AFTER_INF:
             f = rnd.choice((0, 0, 1))
             return f, f, None
         r = fl(rnd.choice((100.0, 100.0, 50.0, 30.0, 75.0, rnd.uniform(0, 120))))
@@ -965,7 +965,7 @@ def make_checks(pc):
         t = rnd.choice([-1, -1] + w["party"]["members"][:w["party"]["num"]] + [me])
         r = rnd.choice((fl(100.0), 0x420554FE, fl(75.0), fl(rnd.uniform(0, 120))))
         # from Mutation on a third argument: the item before the skill
-        first = rnd.choice((0, 0, 1)) if volume.LATER else 0
+        first = rnd.choice((0, 0, 1)) if volume.AFTER_INF else 0
         return [t, r, first], [cva(ai, t), first], r
 
     def fuse(rnd, w, me):
@@ -1075,11 +1075,13 @@ def make_checks(pc):
         ("ChatCommandHealPlz", simple("ChatCommandHealPlz", "ChatCommandHealPlz__4ccAIFv", no_args, hurt=0.6,
                                       conds=0.6, tweak=lambda r, w, m: (calm(r, w, [m], 0.8), open_up(r, w, 4)))),
         ("AttackTarget", simple("AttackTarget", "AttackTarget__4ccAIFP6ccChar", target_arg, no_free=True)),
-    ] + ([] if not volume.LATER else [
+    ] + ([] if not volume.AFTER_INF else [
         # functions later volumes add, found by their callers
-        ("ItemFirst", simple("ItemFirst", volume.callee("HealPlzNormalMode__4ccAIFv", 0), no_args, hurt=0.6,
-                             conds=0.5)),
-        ("CurePoisonCurseSPC", simple("CurePoisonCurseSPC", volume.callee("HealPlzNormalMode__4ccAIFv", 1),
+        ("ItemFirst", simple("ItemFirst", volume.callee("HealPlzNormalMode__4ccAIFv", 0,
+                                                        name="EmergencyCheck__4ccAIFv"),
+                             no_args, hurt=0.6, conds=0.5)),
+        ("CurePoisonCurseSPC", simple("CurePoisonCurseSPC", volume.callee("HealPlzNormalMode__4ccAIFv", 1,
+                                                                          name="CurePoisonSanityCurseSPC__4ccAIFi"),
                                       item_first_arg, conds=0.8)),
     ])
 
@@ -1324,7 +1326,8 @@ def command_checks(pc):
                 skills[rnd.randrange(20)] = rnd.choice(pool)
             if rnd.random() < 0.8:
                 a[0] |= bit << 24
-            a[AI_AT["count"]] = rnd.choice((0, 55, 90, 110, 180, 495, rnd.randrange(0, 1000)))
+            # A plea is heard every 55th or 90th count, later every 35th.
+            a[AI_AT["count"]] = rnd.choice((0, 55, 90, 110, 180, 495, 35, 70, 105, 700, rnd.randrange(0, 1000)))
             a[AI_AT["chatCmd"]] = rnd.choice((17, 18, -1, 5))
             w["chars"][me].skill_id = rnd.choice((0, 1, 2))
         return tw
@@ -1463,7 +1466,7 @@ CHECK_NAMES = [
     "ChatCommandBuffPlz", "ReadSysMsg", "CheckEyeLineToTarget", "Reconnoiter", "ActInField", "ActInDungeon",
     "Brains",
 ]
-LATER_NAMES = ["ItemFirst", "CurePoisonCurseSPC"] if volume.LATER else []
+LATER_NAMES = ["ItemFirst", "CurePoisonCurseSPC"] if volume.AFTER_INF else []
 CHECK_NAMES += LATER_NAMES
 # What Japan's Vol. 1 does without: its healing is one function
 # (ChatCommandHealPlz) and nobody plans ahead or shares out the work.

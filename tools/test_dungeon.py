@@ -401,7 +401,7 @@ class TestDungeon(unittest.TestCase):
         EditDungeon's 88 entries, ten floors, the byte at saveData+0x6772;
         from Mutation on 90 entries, area 125's 15 floors, the flag at
         +0x5ec8; on Japan's Vol. 1 no second set, 82 entries, no flag; its
-        Vol. 2 as Infection."""
+        Vol. 2 as Infection, its Vol. 4 as America's later ones."""
         p = self.data.p
         for name, (va, rows) in self.data.table_va.items():
             sym = p.symbol_named(name)
@@ -409,11 +409,13 @@ class TestDungeon(unittest.TestCase):
         first = volume.DISC == "infection-jp"
         self.assertEqual(len(self.data.table_va), 27 if first else 31)
         if not first:           # a local there, found by the code alone
-            self.assertEqual(self.data.symroom_va, 0x00658FC0 if volume.EARLY else inf_va(0x00696550))
+            here = {"mutation-jp": 0x00658FC0, "outbreak-jp": 0x006BBE40, "quarantine-jp": 0x006E46C0}
+            self.assertEqual(self.data.symroom_va, here.get(volume.DISC) or inf_va(0x00696550))
         if not volume.LATER:
             self.assertEqual(self.data.edit_count, p.symbol_named("EditDungeon").size // 24)
             self.assertEqual(self.data.edit_floors, (10, {}))
-            self.assertEqual(self.data.type_rule, ("none", None, None) if first else ("alt", 0x6772, None))
+            rule = {"infection-jp": ("none", None, None), "outbreak-jp": ("flag", None, None)}
+            self.assertEqual(self.data.type_rule, rule.get(volume.DISC, ("alt", 0x6772, None)))
         else:
             # As TestOtherVolumes reads each later disc's code.
             self.assertEqual((self.data.edit_count, self.data.edit_floors, self.data.type_rule),

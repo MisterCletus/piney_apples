@@ -24,7 +24,7 @@ use piney_desktop::assets::SceneFile;
 use piney_desktop::draw::layers::Layers;
 use piney_render::VertexEdits;
 
-use crate::area::AreaCore;
+use crate::area::{AreaCore, Corruption};
 use crate::chara::pose::Play;
 use crate::draw::{self, Draw, FLOOR_LAYER, OBJ_LAYER, OBJ2_LAYER, REF_LAYER};
 use crate::ee::{self, F, ONE, V4};
@@ -225,13 +225,13 @@ impl FieldArea {
         params: field::Params,
         field_rand: &mut Rng,
     ) -> Result<FieldArea> {
-        FieldArea::with_world(archive, volume, params, 2, 0, None, field_rand)
+        FieldArea::with_world(archive, volume, params, Corruption::NONE, 0, None, field_rand)
     }
 
     /// `WORLD::WORLD`, `Init` and `Generate` for `params` (a story area's
     /// `event` and `protect` set), reading the field's files and making the
-    /// field type's systems. `hack` is `WORLD_MAN` +0xf0 (`SetHackFlag`),
-    /// `server` `ccGame.server`; `centre` is `WORLD_MAN`'s centre as `Init`
+    /// field type's systems. `corruption` holds `WORLD_MAN` +0xf0
+    /// (`SetHackFlag`), `server` is `ccGame.server`; `centre` is `WORLD_MAN`'s centre as `Init`
     /// finds it (the last area's), the start when None: the flakes are
     /// wrapped about the player on the first frame either way. `fieldrand`
     /// is left as `Generate` leaves it.
@@ -239,7 +239,7 @@ impl FieldArea {
         archive: &Arc<Archive>,
         volume: Volume,
         params: field::Params,
-        hack: u32,
+        corruption: Corruption,
         server: i32,
         centre: Option<V4>,
         field_rand: &mut Rng,
@@ -253,15 +253,15 @@ impl FieldArea {
         let field = Keyed::with((volume, params), generated);
         // The field file (+0x6148): FIELD::SetCCS's models, SNOW's, the
         // minimap's texture; a hacked field's is fieldccs2's.
-        let weather = Weather { field_type: ft, b: params.weather, hack: hack as i32 };
+        let weather = Weather { field_type: ft, b: params.weather, corruption };
         let file = SceneFile::read(archive, weather.file(volume))?;
-        // isHacked other than 2: BGTBL2's background, light and fog.
-        let hacked = hack != 2 && tables.backgrounds.has_hacked(ft);
-        let bg_name = tables.backgrounds.file_name(ft, params.weather, hacked);
+        // Corrupted: BGTBL2's background and light.
+        let look = corruption.look();
+        let bg_name = tables.backgrounds.file_name(ft, params.weather, corruption.shows());
         let bg = SceneFile::read(archive, &bg_name)?;
         let eff = SceneFile::read(archive, tables.effect_ccs).ok();
-        let key = field::SceneKey { volume, params, file: file.stem.clone(), background: bg_name, hacked };
-        let scene = Keyed::made_by(key, |_| field.scene_of(tables, &file.ccs, &bg.ccs, hacked))?;
+        let key = field::SceneKey { volume, params, file: file.stem.clone(), background: bg_name, look };
+        let scene = Keyed::made_by(key, |_| field.scene_of(tables, &file.ccs, &bg.ccs, look))?;
         let hit_models = crate::hit::HitModel::read(volume, &file)?;
         let mut model_hits = Vec::new();
 
@@ -670,7 +670,7 @@ impl FieldArea {
     /// the fog of each piece. With `step` false (the tasks asleep under a
     /// menu) everything is drawn as the last frame left it.
     pub fn draw(&mut self, layers: &mut Layers, to_screen: Mat4, player: V4, _eye: V4, step: bool) {
-        layers.older(0, depth_shades());
+        layers.older(0, depth_shades(self.core.hits.volume));
         // VU1 fogs each vertex by its depth (`SetFog` as the background
         // row gives it), the same for every piece.
         let fog = depth_fog(&self.scene.background.fog);
@@ -1105,12 +1105,18 @@ pub fn fog_params(fog: &field::Fog) -> crate::town::FogParams {
 /// into a small texture and draws it back over every pixel farther than
 /// 3,000 (then 6,000), blended at 0x48: the ground, objects and sky are
 /// softened with distance, not the characters or effects (docs/engine/field.md).
-fn depth_shades() -> Vec<piney_render::Cmd> {
-    use piney_desktop::draw::noiz::Sampling;
-    [(8, 7, 3000.0f32), (7, 6, 6000.0)]
-        .into_iter()
-        .map(|(tw, th, z)| piney_render::Cmd::Prim(Sampling::shade_own(tw, th, z.to_bits(), 0x4880_8080).prim()))
-        .collect()
+/// Japan's Vol. 1 (InfJp SLPS_251.21:0x001957f8) reads the picture in blocks
+/// of 2, then 4 texels instead, at 0x30: `SetShade(2, 3000, 0x30808080)`.
+fn depth_shades(volume: Volume) -> Vec<piney_render::Cmd> {
+    use piney_desktop::draw::noiz::{EffView, Sampling};
+    let (near, far) = (3000.0f32.to_bits(), 6000.0f32.to_bits());
+    let shades = if volume.first() {
+        [Sampling::shade(2, near, 0x3080_8080), Sampling::shade(4, far, 0x3080_8080)]
+    } else {
+        [Sampling::shade_own(8, 7, near, 0x4880_8080), Sampling::shade_own(7, 6, far, 0x4880_8080)]
+    };
+    let view = EffView::sys(volume);
+    shades.iter().map(|s| piney_render::Cmd::Prim(s.prim(&view))).collect()
 }
 
 /// [`set_fog`] as a model's fog.
@@ -1213,7 +1219,8 @@ mod tests {
         };
         let mut state = piney_desktop::SaveState::fresh();
         let mut f =
-            FieldArea::with_world(&archive, Volume::Inf, params, 2, 0, None, &mut state.main.field_rand).unwrap();
+            FieldArea::with_world(&archive, Volume::Inf, params, Corruption::NONE, 0, None, &mut state.main.field_rand)
+                .unwrap();
         assert_eq!(f.systems().get::<Tobj>().and_then(|t| t.tobj.as_ref()).map(|t| t.server), Some(0));
         assert_eq!(f.take_made(), [MapEvent::SeLoopStart]);
         let player = [24000f32.to_bits(), 24000f32.to_bits(), 0, 1f32.to_bits()];

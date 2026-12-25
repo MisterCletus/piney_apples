@@ -145,7 +145,7 @@ pub fn data_drain_menu(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
             if x.texts.volume.revision() >= piney_data::volume::Revision::Out {
                 x.req.push(Request::PauseFlag(true));
             }
-            m.data_drain = DrainState { fade: m.menu_fade.entry_fade(25, 0, 0x8000_0000), ..DrainState::default() };
+            m.data_drain = DrainState { fade: m.menu_fade.entry(25, 0, 0x8000_0000), ..DrainState::default() };
             m.wait_count = 0;
             fade_body(m, x)
         }
@@ -250,7 +250,7 @@ struct Movies {
     other: i32,
 }
 
-/// Infection's; from Mutation on the enemies' and the fallbacks move to
+/// Infection's; after it the enemies' and the fallbacks move to
 /// 115-117 and ids 5-7 get streams of their own (MUT 0x005515f8 -
 /// 0x005516ec, the same in Outbreak and Quarantine).
 const INF_MOVIES: Movies =
@@ -266,7 +266,7 @@ impl Movies {
     fn of(volume: piney_data::volume::Volume) -> &'static Movies {
         match volume.revision() {
             Revision::InfJp => &INF_JP_MOVIES,
-            _ if volume.later() => &LATER_MOVIES,
+            _ if volume.after_inf() => &LATER_MOVIES,
             _ => &INF_MOVIES,
         }
     }
@@ -355,7 +355,7 @@ fn rules(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
         x.req.push(Request::PauseFlag(false));
     }
     x.req.push(Request::WorldHidden(false));
-    m.menu_fade.entry_flash(20, 0x70c0_a020);
+    m.menu_fade.flash(20, 0x70c0_a020);
     x.req.push(Request::WakeAll);
     breathe(m, x, Resume::Settle(1))
 }
@@ -428,7 +428,7 @@ fn run(m: &mut MenuCtrl, x: &mut Ctx, r: Resume) -> Flow {
                     line.extend_from_slice(&t.warn(31));
                     open_info(m, x, &title, Some(&line));
                     x.se(79);
-                    m.menu_fade.entry_flash(6, 0x8000_ffff);
+                    m.menu_fade.flash(6, 0x8000_ffff);
                 } else {
                     let line = t.warn(33);
                     open_info(m, x, &title, Some(&line));

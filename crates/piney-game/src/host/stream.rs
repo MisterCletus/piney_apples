@@ -12,6 +12,7 @@ use std::sync::Arc;
 use piney_data::archive::Archive;
 use piney_data::iso::Iso;
 use piney_data::save::SaveData;
+use piney_desktop::draw::fade::ScFade;
 use piney_desktop::save::SaveState;
 use piney_fieldui::book::CoverPalette;
 use piney_input::{Buttons, Pad};
@@ -33,6 +34,15 @@ pub struct StreamPlayer {
     music: Option<StreamGame>,
 }
 
+/// Where a stream plays: the file list it keeps in memory and `scFadeDef`,
+/// the game's one screen fader, which goes into the stream and comes back
+/// with [`StreamPlayer::screen`].
+#[derive(Clone, Copy)]
+pub struct Place {
+    pub list: FileList,
+    pub screen: ScFade,
+}
+
 fn options(save: &SaveData, voice: Option<bool>, title_after_desktop: bool) -> Options {
     Options {
         english: crate::mode::voice_english(save, voice),
@@ -40,16 +50,8 @@ fn options(save: &SaveData, voice: Option<bool>, title_after_desktop: bool) -> O
         title_after_desktop,
         skill_names: None,
         parody: save.parody(),
+        screen: ScFade::default(),
     }
-}
-
-/// `bossSkillNameTbl[0]`'s texture in `DATA.BIN` (`xeffect`'s
-/// `TEX_detadrain`): the banner the member-drained stream shows while the
-/// game runs.
-fn skill_names(data: &Archive) -> Option<SkillNames> {
-    let w = piney_desktop::event::message::WindowTexture::read_named(data, SkillNames::FILE, SkillNames::TEXTURE)?;
-    let piney_render::TexRef::Ccs { texture, clut, .. } = w.tex else { return None };
-    Some(SkillNames { texture, clut, tex_h: w.tex_h })
 }
 
 /// The stream demo's effects (`ccThEffectStr`'s `effcStr` and the second
@@ -123,26 +125,35 @@ impl StreamPlayer {
 
     /// `ccThExecuteStream(num)` over the place's `resident` files with the
     /// stream demo's effects (`RequestStrPlay` starts `ccThEffectStr` for
-    /// every stream): no subtitles, no music.
+    /// every stream): no subtitles, no music. `screen`: in the world, None
+    /// on the desktop.
     fn over(
         iso: &Path,
         data: &Archive,
         num: usize,
         state: &mut SaveState,
         resident: Vec<StreamFile>,
-        opts: Options,
+        screen: Option<ScFade>,
         events: &mut Vec<Event>,
     ) -> Result<StreamPlayer, String> {
         let mut disc = crate::open_disc(iso).map_err(|e| format!("{}: {e}", iso.display()))?;
         let err = |e: piney_data::Error| format!("stream {num}: {e}");
+        let volume = disc.volume().map_err(err)?;
+        let mut opts = options(&state.save, state.voice, false);
+        // The desktop's `game.status` keeps the skills' names off.
+        if let Some(screen) = screen {
+            opts.skill_names = SkillNames::read(data, volume, num);
+            opts.screen = screen;
+        }
         let rand = &mut state.main.gens.rand;
         let mut stream = Stream::with_resident(&mut disc, num, opts, rand, resident).map_err(err)?;
         if let Some(fx) = stream_effects(&mut disc, data) {
             stream.set_effects(fx);
         }
+        let stream = EventStream::without_window(volume, data, stream).map_err(err)?;
         // `ccPcmSound::Open`: the channel is the stream's.
         events.extend([Event::VoiceStop, Event::MovieAudioStop]);
-        Ok(StreamPlayer { stream: EventStream::with_subtitles(stream, None), num, music: None })
+        Ok(StreamPlayer { stream, num, music: None })
     }
 
     /// A menu's movie (`ccThExecuteStream`): Data Drain's from
@@ -154,12 +165,30 @@ impl StreamPlayer {
         data: &Archive,
         num: usize,
         state: &mut SaveState,
-        list: FileList,
+        screen: ScFade,
         events: &mut Vec<Event>,
     ) -> Result<StreamPlayer, String> {
-        let opts = Options { skill_names: skill_names(data), ..options(&state.save, state.voice, false) };
-        let resident = list.files(data).map_err(|e| format!("stream {num}: {e}"))?;
-        StreamPlayer::over(iso, data, num, state, resident, opts, events)
+        let resident = FileList::Field.files(data).map_err(|e| format!("stream {num}: {e}"))?;
+        StreamPlayer::over(iso, data, num, state, resident, Some(screen), events)
+    }
+
+    /// `StreamMenu`'s (menu 74): a [`StreamPlayer::drain`] over
+    /// the field's files, with the lines America's later discs show.
+    pub fn menu(
+        iso: &Path,
+        data: &Archive,
+        num: usize,
+        state: &mut SaveState,
+        screen: ScFade,
+        events: &mut Vec<Event>,
+    ) -> Result<StreamPlayer, String> {
+        let mut player = StreamPlayer::drain(iso, data, num, state, screen, events)?;
+        let volume = player.stream.stream().loaded().volume;
+        if volume.later() {
+            let lined = player.stream.under_menu(volume, data, &state.save);
+            player.stream = lined.map_err(|e| format!("stream {num}: {e}"))?;
+        }
+        Ok(player)
     }
 
     /// A Ryu Book's cover (`ccThBook`) over the town's files, the
@@ -171,6 +200,7 @@ impl StreamPlayer {
         num: usize,
         state: &mut SaveState,
         palette: Option<CoverPalette>,
+        screen: ScFade,
         events: &mut Vec<Event>,
     ) -> Result<StreamPlayer, String> {
         let mut resident = FileList::Town.files(data).map_err(|e| format!("stream {num}: {e}"))?;
@@ -181,14 +211,14 @@ impl StreamPlayer {
                 tracing::warn!("the cover's palette: no {}::{} or {}", p.file, p.material, p.clut);
             }
         }
-        let opts = Options { skill_names: skill_names(data), ..options(&state.save, state.voice, false) };
-        StreamPlayer::over(iso, data, num, state, resident, opts, events)
+        StreamPlayer::over(iso, data, num, state, resident, Some(screen), events)
     }
 
     /// The Audio screen's movie (`SimplePlayStream`, desktop.prg
     /// 0x00407100): `ccThExecuteStream(num)` over the desktop's files, with
     /// its effects; no subtitles, no music. `game.status` is the desktop's
-    /// 2, so `Func_str9000` (stream 20) makes no banner.
+    /// 2, so `Func_str9000` (stream 20) makes no banner; what it leaves on
+    /// the screen fader goes with it (QUA desktop.prg 0x00306ea0: `Init`).
     pub fn movie(
         iso: &Path,
         data: &Archive,
@@ -197,8 +227,7 @@ impl StreamPlayer {
         events: &mut Vec<Event>,
     ) -> Result<StreamPlayer, String> {
         let resident = FileList::Desktop.files(data).map_err(|e| format!("stream {num}: {e}"))?;
-        let opts = options(&state.save, state.voice, false);
-        StreamPlayer::over(iso, data, num, state, resident, opts, events)
+        StreamPlayer::over(iso, data, num, state, resident, None, events)
     }
 
     /// `ccEventStream(num, 1)`, the event instruction `stream`: stream `num`
@@ -213,7 +242,7 @@ impl StreamPlayer {
         num: usize,
         state: &mut SaveState,
         game: StreamGame,
-        list: FileList,
+        place: Place,
         events: &mut Vec<Event>,
     ) -> Result<StreamPlayer, String> {
         let SaveState { save, main, voice, .. } = state;
@@ -221,14 +250,16 @@ impl StreamPlayer {
         let mut disc = crate::open_disc(iso).map_err(|e| format!("{}: {e}", iso.display()))?;
         let err = |e: piney_data::Error| format!("stream {num}: {e}");
 
-        let opts = Options { skill_names: data.and_then(skill_names), ..options(save, *voice, false) };
+        let volume = disc.volume().map_err(err)?;
+        let skill_names = data.and_then(|d| SkillNames::read(d, volume, num));
+        let opts = Options { skill_names, screen: place.screen, ..options(save, *voice, false) };
         let mut stream = match data {
-            Some(data) => list.files(data).and_then(|resident| {
+            Some(data) => place.list.files(data).and_then(|resident| {
                 let s = Stream::with_resident(&mut disc, num, opts, rand, resident)?;
                 EventStream::over(&mut disc, data, s, save)
             }),
             None => Stream::with_options(&mut disc, num, opts, rand)
-                .and_then(|s| Ok(EventStream::with_subtitles(s, Subtitles::read(disc.volume()?, num, save)?))),
+                .and_then(|s| Ok(EventStream::with_subtitles(s, Subtitles::read(volume, num, save)?))),
         }
         .map_err(err)?;
         if let Some(fx) = data.and_then(|d| stream_effects(&mut disc, d)) {
@@ -283,6 +314,11 @@ impl StreamPlayer {
         Ok(StreamPlayer { stream: EventStream::with_subtitles(stream, None), num: 0, music: None })
     }
 
+    /// `scFadeDef` as the stream has it, for the place it played in.
+    pub fn screen(&self) -> ScFade {
+        self.stream.stream().screen()
+    }
+
     /// The scene playing is the one the reader paused before (`CheckPause`:
     /// the Chaos Gate's loop), and how far into it (its frame, and its
     /// last).
@@ -310,7 +346,7 @@ impl StreamPlayer {
     /// returned (the channel closed).
     /// `rand` is the game's `rand()`, which the stream's effects draw from.
     pub fn step(&mut self, pad: &Pad, rand: &mut piney_data::rand::Rand, events: &mut Vec<Event>) -> Option<Frame> {
-        self.step_with(pad, rand, events, &mut |_, _| {})
+        self.step_with(pad, rand, events, &mut |_, _, _| {})
     }
 
     /// [`StreamPlayer::step`] with another task drawing into the scene
@@ -320,7 +356,7 @@ impl StreamPlayer {
         pad: &Pad,
         rand: &mut piney_data::rand::Rand,
         events: &mut Vec<Event>,
-        extra: &mut dyn FnMut(&mut piney_desktop::draw::anm::Ctx, &piney_stream::scene::Scene),
+        extra: &mut piney_stream::Extra,
     ) -> Option<Frame> {
         if self.stream.done() {
             events.push(Event::MovieAudioStop);
@@ -381,13 +417,12 @@ impl StreamPlayer {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
-    use std::path::PathBuf;
-
+mod tests {
     use piney_data::volume::Volume;
     use piney_stream::Options;
 
     use super::*;
+    use crate::testing::check_disc;
 
     /// The `#` objects of stream `num`'s files that neither another of its
     /// files nor `list`'s define, by name.
@@ -414,26 +449,16 @@ pub(crate) mod tests {
         out
     }
 
-    /// The volume's disc image in `work/`, when there.
-    pub(crate) fn work_iso(v: Volume) -> Option<PathBuf> {
-        let name = v.title().trim_start_matches(".hack//").to_lowercase();
-        let iso = crate::check_image(&name);
-        iso.exists().then_some(iso).or_else(|| {
-            eprintln!("{name}.iso not present; skipped");
-            None
-        })
-    }
-
     /// Every `#` object of the streams a place plays is defined there, on
     /// each volume: the Audio screen's movies on the disc over the
     /// desktop's list (#54), the drains (and Infection's `StreamMenu`)
     /// over a field's, the Ryu Books' covers (`str8801`-`str8808`, the
     /// backdrop `str8800e`'s) over a town's, numbered from the volume's
-    /// `cover_stream` (#61: 112 on Infection, 118 later).
+    /// `cover_stream` (#61).
     #[test]
     fn every_hash_object_resolves_where_its_stream_plays() {
         for v in Volume::PLAYED {
-            let Some(iso) = work_iso(v) else { continue };
+            let Some(iso) = check_disc(v) else { continue };
             let mut disc = crate::open_disc(&iso).unwrap();
             let data = Archive::new(disc.read_path("DATA/DATA.BIN").unwrap()).unwrap();
             let mut on_disc = |n: usize| {
@@ -477,7 +502,7 @@ pub(crate) mod tests {
                     "{v:?} stream {n}"
                 );
             }
-            if !v.later() {
+            if v == Volume::Inf {
                 assert_eq!(cases.len(), 18 + 5 + 8);
                 assert!(!unresolved(&mut disc, &data, 18, FileList::Town).is_empty());
             }

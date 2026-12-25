@@ -206,6 +206,7 @@ def sx32(v):
 # the save's extension, right after ccSaveData in the harness's save
 # (docs/formats/save.md, "The extension").
 EXT = 0x8530
+CHARACTERS = 21 if volume.LATER else 18
 
 
 def char_tbl_names():
@@ -213,14 +214,13 @@ def char_tbl_names():
     characters, 21 from Mutation on."""
     p = volume.program(ELF, "demo")
     at = 0x0040DC80 if volume.DISC == "infection" else volume.carried(0x0040DC80, "demo")
-    n = 21 if volume.LATER else 18
-    return [p.cstr(p.u32(at + 0x5C * i)) for i in range(n)]
+    return [p.cstr(p.u32(at + 0x5C * i)) for i in range(CHARACTERS)]
 
 
 def own_name(cid, name):
     """The member `cid`'s name on this disc for the English one the
     scenarios give it; any other name as it is."""
-    member = volume.JAPAN and name in (b"Mia", b"Orca", b"Marlo", b"BlackRose")
+    member = volume.JAPAN and name in (b"Mia", b"Orca", b"Marlo", b"BlackRose", b"Tsukasa", b"Subaru", b"Sora")
     return char_tbl_names()[cid] if member else name
 
 
@@ -303,6 +303,7 @@ class Scenario:
         self.operate = 0
         self.pads = {}
         self.opens = {}
+        self.streams = {}         # frame -> (streamNum, streamFlag): a boss's call for StreamMenu
         self.bans = {}
         self.noises = {}          # frame -> interNoiz (the events' noise, before the menu task)
         self.movie = 0            # Data Drain's stream: frames from its start to its end
@@ -368,6 +369,8 @@ class Scenario:
             out.append(f"pad {f} {p} {r}")
         for f, n in sorted(self.opens.items()):
             out.append(f"open {f} {n}")
+        for f, (n, flag) in sorted(self.streams.items()):
+            out.append(f"stream {f} {n} {flag}")
         for f, on in sorted(self.bans.items()):
             out.append(f"ban {f} {int(on)}")
         for f, v in sorted(self.noises.items()):
@@ -756,8 +759,8 @@ class Game:
         m.store(ai, 1, 1)
         self.ais[ai] = c.handle
         # spcParam[id].base.name, which the panels measure.
-        if 0 <= c.id < 18:
-            m.store(SAVE + 0x7488 + 0xDC * c.id, 4, name)
+        if 0 <= c.id < CHARACTERS:
+            m.store(SAVE + spc_param(c.id), 4, name)
         self.chars[a] = c
         return a
 
@@ -928,6 +931,8 @@ class Game:
                 self.movie = [t, self.frame, False]
             if fn == sym("ccThDrainEnemy__FPv"):
                 self.drain_enemy = [t, False]
+            if fn == sym("ccThStrParty__FP6ccTscb"):
+                self.str_party = t
             if fn == sym("ccThGtHackMenu__FP6ccTscb"):
                 self.hack_threads.add(t)
                 self.ev("start_thread", "hack")
@@ -1314,8 +1319,8 @@ class Game:
         out += [g(o) for o in range(0xF4, 0x106, 2)]
         out += [g(0x12C + 2 * i) for i in range(12)] + [g(0x144 + 2 * i) for i in range(12)]
         out += [p(0x15C + 4 * i) for i in range(12)] + [p(0x1F4 + 4 * i) for i in range(16)]
-        # From Mutation on, +0x12c: the town's pens with a grown Grunty.
-        return out + [p(0x234), m.load(c + 0x12C, 2, True) if volume.LATER else 0]
+        # From Japan's Vol. 3 on, +0x12c: the town's pens with a grown Grunty.
+        return out + [p(0x234), m.load(c + 0x12C, 2, True) if volume.AFTER_INF else 0]
 
     def run_threads(self):
         for t, fn in self.threads:
@@ -1339,6 +1344,10 @@ class Game:
         if mv and not mv[2]:
             mv[2] = True
             self.ev("drain_movie", sx32(self.m.load(mv[0] + 0x14, 4)))
+        if getattr(self, "str_party", None):
+            # Its parameters, written by the caller.
+            self.ev("str_party", self.m.load(self.str_party + 0x18, 4))
+            self.str_party = None
         self.run_threads()
         self.manual_offs()
         if self.m.load(GAMEOVER, 4) and not getattr(self, "game_over", False):
@@ -1409,6 +1418,11 @@ class Game:
             m.store(c + at(0x104), 2, sc.noises[f] & 0xFFFF)
         if f in sc.opens:
             m.store(c + at(0x14), 2, menu_own(sc.opens[f]))
+        if f in sc.streams:
+            # OnDataDrainAtk's writes.
+            num, flag = sc.streams[f]
+            for off, v in ((0xF0, flag), (0xF2, num), (0x14, 0x1000 | menu_own(74)), (0x16, 0), (0xF8, 1)):
+                m.store(c + at(off), 2, v)
         if f in sc.firsts:
             m.store(c + at(0xF8), 2, 1)
         if f in sc.modes:
@@ -2007,6 +2021,32 @@ class FieldUiAgainstGame(unittest.TestCase):
                 sc.frames = frames
                 self.compare(sc, f"book {page + 1} limits")
 
+    @unittest.skipUnless(volume.NAME == "quarantine", "volumeNum 4's rules for books III and IV")
+    def test_book_past_the_caps(self):
+        # Quarantine's books III and IV have no cap: most characters met,
+        # with more trades than the tables' fourth row, and most enemies
+        # slain are plain counts; everyone met and traded with, and every
+        # enemy slain, stop the counters and give their rewards.
+        met = [(0x686A + k, 1, 9) for k in range(70)] + [(0x2220, 4, 0x1FFFE)]
+        every = [(0x686A + k, 1, 5) for k in range(77)] + [(0x2220, 4, 0x1FFFFE)]
+        every += [(EXT + 0x748 + k, 1, 5) for k in range(9)]
+        for name, page, saves, given in (
+                ("most met", 2, met, True), ("everyone met", 2, every, False),
+                ("most slain", 3, [(0x68B7 + k, 1, 1) for k in range(290)], True),
+                ("every enemy", 3, [(0x68B7 + k, 1, 1) for k in range(303)], False)):
+            with self.subTest(book=name):
+                sc = Scenario(400)
+                self.party(sc, 1)
+                sc.named = True
+                sc.saves += saves
+                if given:
+                    self.given(sc, page)
+                self.book(sc, page)
+                sc.pads = {40: (DOWN, 0), 60: (UP, 0)} if given else {f: (OK, 0) for f in range(40, 360, 15)}
+                sc.pads[80 if given else 380] = (CANCEL, 0)
+                sc.frames = 81 if given else 381
+                self.compare(sc, name)
+
     def test_book_all(self):
         # Books III and IV complete: every character met and traded with
         # (members, people, players and, from Mutation on, the extension's
@@ -2266,6 +2306,20 @@ class FieldUiAgainstGame(unittest.TestCase):
         sc.movie = 40
         sc.pads.update({235: (OK, 0), 260: (OK, 0), 285: (OK, 0), 310: (OK, 0), 335: (OK, 0)})
         self.compare_drain(sc, "drain movie boss")
+
+    def test_stream_menu(self):
+        """StreamMenu (74), a boss's stream over the fight: a member's drain
+        (its bit in streamFlag: the task that draws it), a scene of the
+        fight, one that keeps the screen as it is (0x100), and the white
+        flash (0x200). The menus' fades are in every frame's state."""
+        for num, flag in ((20, 1), (42, 6), (41, 0), (20, 0x101), (106, 0x200)):
+            if flag == 0x200 and volume.EARLY:
+                continue
+            sc = Scenario(110)
+            self.battle(sc)
+            sc.streams[20] = (num, flag)
+            sc.movie = 40
+            self.compare(sc, f"stream {num} flag {flag:#x}")
 
     def test_skill_refusals(self):
         # In town; short of SP; Data Drain while the events hold operation 17.

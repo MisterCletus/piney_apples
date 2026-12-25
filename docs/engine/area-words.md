@@ -3,7 +3,7 @@ title: Area keywords and the area generator
 status: partial
 volumes: all
 covers: INF SLUS_202.67:0x0019e5c0 WORLD_MAN::SimGenerateCode, 0x0019e500 CopyWordParam, 0x001a2340 GetWordParamPtr, 0x001a25d0 GetWordParamPtr(int), 0x001a3370 GetWordParamID, 0x001a29a0 GetWordParamFromEvCode, 0x001a4290 ccCheckEventAreaNum, 0x001a4220 ccGetEventAreaInfo, 0x0019d3b0 WORLD_MAN::GetEventAreaInfo, 0x0019ceb0 WORLD_MAN::IsProtectArea, 0x001b04b8 ccEvAreaCodeAdd (event instruction 118), 0x001b7020 ccRegisterDifficultyEnemy; INF gcmn.prg:0x0042ed70 ccRegisterEnemyList; word_a1..word_c4, eventAreaInfo, dungeonData, ccEnemyListInfo; MUT SLUS_205.62:0x001b9330 ccGetEventAreaInfo, 0x001b1f10 WORLD_MAN::GetEventAreaInfo; OUT SLUS_205.63:0x001af500 ccGetEventAreaInfo
-worklog: 11, 13, 21, 68, 78, 181, 220, 259, 493, 604
+worklog: 11, 13, 21, 68, 78, 181, 220, 259, 493, 604, 755
 ---
 
 # Area keywords and the area generator
@@ -226,7 +226,7 @@ run time). The four volumes' tables differ: Mutation on adds the
 substitutes for areas 71 and 47, and Quarantine renames slot b's word 100
 from `Vengeful` to `Vindictive`. `sim_generate_code(tables, a, b,
 c, server, flag71)` returns every field `SimGenerateCode` writes
-(`AreaCode`, with `dungeon_type(tables, crisis)` for
+(`AreaCode`, with `dungeon_type(tables, flags)` for
 `SetDungeonTypeFromField`); `ev_area(tables, n, server, flag71)` is
 instruction 118 and `story_area_code(tables, n, flag71)` the same on the
 area's own server; the lookups above are `word`, `word_by_id`,

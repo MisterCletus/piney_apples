@@ -413,8 +413,8 @@ class KiteGame:
         for n, f in hooks.items():
             if self.g.has(n):
                 m.hooks[sym(n)] = f
-        if volume.LATER:      # the AI's record of the hit (unnamed; Mutation 0x5c1a60)
-            m.hooks[volume.callee("Influence__FP6ccChar", 0)] = lambda mm, a, b, *_: rec("NoteHit", self.ai_body(a),
+        if volume.AFTER_INF:  # the AI's record of the hit
+            m.hooks[volume.note_hit()] = lambda mm, a, b, *_: rec("NoteHit", self.ai_body(a),
                                                                                          s32(b))
 
     # Kite -------------------------------------------------------------------------------
@@ -820,7 +820,7 @@ class KiteChecks:
             w["ais"][me] = pc.rnd_ai(rnd, me, chars, -1, ids, list(range(len(chars))), w["sys"]["time"])
             kite.ai = 1
         a = w["ais"][me]
-        a[PA.AI_AT["param"]] = rnd.choice((0, 0, rnd.randrange(18)))
+        a[PA.AI_AT["param"]] = rnd.choice((0, 0, rnd.randrange(volume.MEMBERS)))
         if rnd.random() < 0.7:
             a[0] &= ~0x4                    # not talking, mostly
         if rnd.random() < 0.15:

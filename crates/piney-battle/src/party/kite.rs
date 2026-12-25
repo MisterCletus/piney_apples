@@ -1230,11 +1230,11 @@ fn start_stop(cx: &mut Cx, me: usize) {
 
 /// Act 13, arriving: nothing drawn until frame 50 (20 by warp), the
 /// arrival's effect at 30 (0), a fade in to 70 (40), then the act ends;
-/// a ghost at half (not on Japan's first two). From Mutation on a warp's
-/// fade runs to 50 and the act ends after 60.
+/// a ghost at half (not on Japan's first two). From America's Mutation on a
+/// warp's fade runs to 50 and the act ends after 60.
 fn arrive(cx: &mut Cx, me: usize) {
     let warp = cx.input.warp;
-    let later = cx.t.volume.later();
+    let later = cx.t.volume.after_japan();
     let (eff, s, full, e) = match (warp, later) {
         (true, false) => (0, 20, 40, 40),
         (true, true) => (0, 20, 50, 60),
@@ -1906,7 +1906,7 @@ fn motion(cx: &mut Cx, me: usize) {
         {
             a.target_flag = 0;
         }
-        let won = cx.t.volume.later() && cx.game.spc_battle_condition == 5;
+        let won = cx.t.volume.after_inf() && cx.game.spc_battle_condition == 5;
         read_sys_msg2(cx.crew, me, won);
     }
     if cx.p.prog_ctrl_flag == 0 {

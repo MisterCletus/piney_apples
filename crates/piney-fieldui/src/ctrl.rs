@@ -219,6 +219,12 @@ pub struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
+    /// Member `id`'s row in the save's lists: a `charTbl` row of the
+    /// volume's (0-17, from Mutation on 0-20).
+    pub fn member(&self, id: i32) -> usize {
+        id.clamp(0, self.texts.volume.characters() as i32 - 1) as usize
+    }
+
     pub fn se(&mut self, n: i32) {
         self.req.push(Request::Se(n));
     }
@@ -394,7 +400,7 @@ pub struct MenuCtrl {
     pub item: Option<crate::menus::useitem::ItemRun>,
     /// +0xb8 `menuFade`: the menu's own screen fader (Gate Out, Log Out,
     /// the Ryu Books), sent by `Disp` after `ccMsg`.
-    pub menu_fade: piney_demo::fade::ScFade,
+    pub menu_fade: piney_desktop::draw::fade::ScFade,
     /// `GtHackMenu`'s screen (`ccHackMenu`, a local of its frames) and
     /// what its `Select` ended with.
     pub hack: Option<Box<crate::menus::hack::HackMenu>>,
@@ -514,7 +520,7 @@ impl MenuCtrl {
             f.wv = 0;
             f.wi = 1;
         }
-        let noiz = Noiz::new(&mut || rng.rand(game));
+        let noiz = Noiz::new(volume, &mut || rng.rand(game));
         MenuCtrl {
             volume,
             boot: Boot::WaitParty,
@@ -572,7 +578,7 @@ impl MenuCtrl {
             trap_num: 0,
             drain_num: 0,
             item: None,
-            menu_fade: piney_demo::fade::ScFade::default(),
+            menu_fade: piney_desktop::draw::fade::ScFade::default(),
             hack: None,
             hack_result: 0,
             data_drain: crate::menus::drain::DrainState::default(),
@@ -704,7 +710,7 @@ impl MenuCtrl {
         server: Option<i32>,
     ) {
         self.pg_adult_num = match server {
-            Some(s) if volume.later() => {
+            Some(s) if volume.after_inf() => {
                 (0..3).filter(|&k| piney_battle::party::ride::adult_check(save, s, k) >= 0).count() as i16
             }
             _ => 0,
@@ -1030,10 +1036,10 @@ impl MenuCtrl {
     /// `Select(pn, lim, af)` (0x00526170): up / down through the rows
     /// (sound 17), left / right (and L1 / R1) through `pn` pages; `lim`
     /// bit 2 stops at the ends instead of wrapping, bit 1 the pages. With
-    /// `af` a move makes the help fade in again (never on Japan's Vols. 1 and 2).
+    /// `af` a move makes the help fade in again (never on the Japanese discs).
     /// Returns 1 for a row, 2 for a page.
     pub fn select(&mut self, pn: i32, lim: i32, af: bool, x: &mut Ctx) -> i32 {
-        let af = af && !self.volume.early();
+        let af = af && !self.volume.japan();
         let repeat = x.pad.repeat.bits();
         let mut r = 0;
         let m = self.list_at(self.menu);
@@ -1156,7 +1162,7 @@ impl MenuCtrl {
                 l.dy = (a0 - (i32::from(l.y) - 1)) as i16;
             }
         }
-        let af = !self.volume.early();
+        let af = !self.volume.japan();
         if af && old_sel != self.lists[m].select {
             self.msg.set_kanji_alpha(-32);
         }

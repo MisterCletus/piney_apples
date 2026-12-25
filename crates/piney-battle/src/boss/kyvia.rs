@@ -17,6 +17,7 @@ use crate::geom::{self, M4, ONE, PI, V4, get_dirc, pi_limit, rand_f};
 use piney_data::field::ee;
 use piney_data::names;
 use piney_data::tables::combat;
+use piney_data::volume::Volume;
 
 use self::core::Core;
 use self::gomora::Gomora;
@@ -77,13 +78,18 @@ impl Fight {
         }
     }
 
-    /// The fight's def.
-    pub const fn def(self) -> &'static crate::boss::BossDef {
-        match self {
-            Fight::First => &crate::boss::defs::KYVIA,
-            Fight::Second => &crate::boss::defs::KYVIA_SECOND,
-            Fight::Third => &crate::boss::defs::KYVIA_THIRD,
-            Fight::Fourth => &crate::boss::defs::KYVIA_FOURTH,
+    /// The fight's def, on a disc of Japan's or not.
+    pub const fn def(self, japan: bool) -> &'static crate::boss::BossDef {
+        use crate::boss::defs;
+        match (self, japan) {
+            (Fight::First, false) => &defs::KYVIA,
+            (Fight::First, true) => &defs::KYVIA_JAPAN,
+            (Fight::Second, false) => &defs::KYVIA_SECOND,
+            (Fight::Second, true) => &defs::KYVIA_SECOND_JAPAN,
+            (Fight::Third, false) => &defs::KYVIA_THIRD,
+            (Fight::Third, true) => &defs::KYVIA_THIRD_JAPAN,
+            (Fight::Fourth, false) => &defs::KYVIA_FOURTH,
+            (Fight::Fourth, true) => &defs::KYVIA_FOURTH_JAPAN,
         }
     }
 
@@ -354,6 +360,10 @@ pub struct Kyvia {
     /// The third fight's +0x293f4: frames of the last stage's third
     /// attack turn (the player held at 30).
     pub pat_count: i32,
+    /// Whether the last stage's meteors wait for the menu: the third
+    /// fight's, and the second's on Japan's Vol. 3 (`ExMegidCou`, OUTJ gcmn
+    /// 0x004e0da8), which America's Outbreak dropped.
+    pub waits: bool,
     pub l_offset: V4,
     pub l_point: [V4; 6],
     pub l_char: [V4; 3],
@@ -711,10 +721,10 @@ pub fn new(cx: &mut Cx, fight: Fight) -> Boss {
     };
     x.hp_proccess = 0;
     x.thunder = fight.later().then(thunder::Thunder::default);
+    x.waits = fight == Fight::Third || fight == Fight::Second && cx.volume() == Volume::OutJp;
     x.fourth = (fight == Fight::Fourth).then(|| Box::new(fourth::Fourth::new()));
     x.quake_vector = [0x4120_0000, 0x4120_0000, 0x4120_0000, 0];
-    let def = if cx.early() { &crate::boss::defs::KYVIA_EARLY } else { fight.def() };
-    let mut boss = Boss::build(def, b);
+    let mut boss = Boss::build(fight.def(cx.volume().japan()), b);
     let (own, mut o) = boss.systems.split::<Kyvia>().expect("Kyvia's def has its own");
     *own = x;
     *o.take::<Disc>().expect("Kyvia's def has its disc") = disc;
@@ -861,7 +871,7 @@ fn switch_action_pattern(b: &mut BossBase, x: &mut Kyvia, t: &mut Tree, cx: &mut
     if c.x.k_atk_flg != 2 {
         return;
     }
-    if x.fight == Fight::Third && t.disc.lv == t.disc.max_lv && x.atk_pat_mode == 3 {
+    if x.waits && t.disc.lv == t.disc.max_lv && x.atk_pat_mode == 3 {
         // The last stage's meteors wait for the menu, the player held
         // from its 30th frame (the core's flag kept).
         let n = x.pat_count;
@@ -887,7 +897,10 @@ fn switch_action_pattern(b: &mut BossBase, x: &mut Kyvia, t: &mut Tree, cx: &mut
         (Fight::Second, 2) if first_stage => Some((46, act::THUNDER, 3, Some(thunder::Kind::Strike))),
         (Fight::Second, 2) => Some((37, act::LIGHT, 3, None)),
         (Fight::Second, 3) if first_stage => Some((46, act::THUNDER, 1, Some(thunder::Kind::Wide))),
-        (Fight::Second, 3) => Some((38, act::MEGID, 4, None)),
+        (Fight::Second, 3) => {
+            x.pat_count = 0;
+            Some((38, act::MEGID, 4, None))
+        }
         (Fight::Second, 4) => Some((46, act::THUNDER, 2, Some(thunder::Kind::Storm))),
         (Fight::Third, mode) => third_pattern(x, (lv, core_me), cx, mode),
         _ => None,
@@ -1785,9 +1798,12 @@ fn megid_flame(b: &mut BossBase, x: &mut Kyvia, t: &mut Tree, cx: &mut Cx) {
             }
         }
         3 => {
-            // The later fights wait out an annihilation or a game over too.
+            // The later fights wait out an annihilation or a game over too; the
+            // first on Japan's discs does not ask for the menu (QUAJ gcmn
+            // 0x004f6160).
             let over = x.fight.later() && (cx.annihilated() || cx.game_over);
-            if cx.env.menu_type != -1 || over {
+            let asks = x.fight.later() || cx.volume().after_japan();
+            if asks && cx.env.menu_type != -1 || over {
                 return;
             }
             let (stream, back, up, eye) = match x.fight {

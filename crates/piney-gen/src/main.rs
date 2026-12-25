@@ -13,7 +13,7 @@ use piney_gen::context::Gen;
 use piney_gen::volume::{self, Region, Volume};
 use piney_gen::{carry, dwarf, japan, render, syms};
 
-const USAGE: &str = "usage: piney-gen gen [--group G] [--check] | show GROUP [--volume INF|MUT|OUT|QUA|INFJ|MUTJ] [--full] | carry|syms [--volume MUT|OUT|QUA] [--check] | places --volume INFJ|MUTJ [--check]";
+const USAGE: &str = "usage: piney-gen gen [--group G] [--check] | show GROUP [--volume INF|MUT|OUT|QUA|INFJ|MUTJ|OUTJ|QUAJ] [--full] | carry [--volume MUT|OUT|QUA] [--check] | syms [--volume MUT|OUT|QUA|QUAJ] [--check] | places --volume INFJ|MUTJ|OUTJ|QUAJ [--check]";
 
 /// The command; a fault in the discs or the manifest is said, and the run
 /// ends with status 2.
@@ -86,10 +86,15 @@ fn run(cx: &Gen) -> Result<ExitCode, String> {
                 current &= render::write_or_check(&text, &out.join(file), check)?;
                 Ok(())
             };
-            for g in groups.iter() {
-                if only.as_deref().is_some_and(|o| o != g.name) {
-                    continue;
-                }
+            // Every group read before a file is written: one run names each
+            // fault.
+            let wanted = || groups.iter().filter(|g| only.as_deref().is_none_or(|o| o == g.name));
+            let faults: Vec<String> =
+                wanted().flat_map(|g| volume::READ.map(|v| cx.extract(g, v).err())).flatten().collect();
+            if !faults.is_empty() {
+                return Err(faults.join("\n"));
+            }
+            for g in wanted() {
                 put(formatted(render::render(cx, g))?, &format!("{}.rs", g.name))?;
                 // The group's values: the tools' and checks' copy.
                 for v in volume::READ {
@@ -175,7 +180,8 @@ fn run(cx: &Gen) -> Result<ExitCode, String> {
                 }
             }
             let mut current = true;
-            for v in Volume::AMERICAN.into_iter().filter(|&v| v != Volume::Inf && only.is_none_or(|o| o == v)) {
+            let stripped = volume::READ.into_iter().filter(|&v| !volume::named(v));
+            for v in stripped.filter(|&v| only.is_none_or(|o| o == v)) {
                 let written = if cmd == "carry" { carry::write(cx, v, check) } else { syms::write(cx, v, check) };
                 current &= written?;
             }

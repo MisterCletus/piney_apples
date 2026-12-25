@@ -25,7 +25,7 @@ use piney_battle::scene::Scene;
 use piney_battle::tables::Tables;
 use piney_battle::world::{AnmSlot, CharHit, Note, World};
 use piney_data::iso::Iso;
-use piney_data::save::SaveData;
+use piney_data::save::{SaveData, by_id};
 
 use crate::party_ai::{ai_json, msg_json, on_disc, opt, read_ai, read_msg, show};
 use piney_probe::{Arg, Command, Counted, Error};
@@ -526,11 +526,11 @@ fn read_world(t: &mut Toks) -> Result<Case, Error> {
     for _ in 0..k {
         let id = t.arg::<i16>()?;
         ids.push(id);
-        let at = SAVE_SKILL_LIST + 2 * SKILLS_PER_MEMBER * id as usize;
+        let at = by_id::skill_list(id as usize);
         for j in 0..SKILLS_PER_MEMBER {
             save.set_i16(at + 2 * j, t.arg::<i16>()?);
         }
-        let at = SAVE_ITEM_LIST + 4 * ITEMS_PER_MEMBER * id as usize;
+        let at = by_id::item_list(id as usize);
         for j in 0..ITEMS_PER_MEMBER {
             save.set_i16(at + 4 * j, t.arg::<i16>()?);
             save.set_u8(at + 4 * j + 2, t.arg::<u8>()?);
@@ -819,7 +819,7 @@ impl Case {
             .ids
             .iter()
             .map(|&id| {
-                let at = SAVE_ITEM_LIST + 4 * ITEMS_PER_MEMBER * id as usize;
+                let at = by_id::item_list(id as usize);
                 let v = (0..ITEMS_PER_MEMBER).flat_map(|j| {
                     let b = at + 4 * j;
                     [
@@ -1080,7 +1080,7 @@ pub(crate) fn handle(req: Req, tables: &mut Tables) -> String {
                 0
             }
             Func::ReadSysMsg2 => {
-                let won = crate::probe_volume().later() && w.game.spc_battle_condition == 5;
+                let won = crate::probe_volume().after_inf() && w.game.spc_battle_condition == 5;
                 kite::read_sys_msg2(&mut w.crew, me, won);
                 0
             }

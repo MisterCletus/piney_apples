@@ -24,7 +24,7 @@ use crate::ctrl::{Ctx, Draw, MenuCtrl};
 use crate::menus::personal::{check_fade, delete_fade};
 use crate::spr::{Grid, Obj, Spr};
 use crate::window::{Cursor, SelectBox, disp_scroll_bar, disp_square, set_type};
-use piney_data::volume::{Revision, Volume};
+use piney_data::volume::{Game, Volume};
 
 /// `saveData` offsets the books read and write.
 pub mod save {
@@ -202,8 +202,10 @@ pub struct Env {
     /// Mutation's book.cpp, which the later volumes keep: three more
     /// members and six more NPCs on book III, list buttons further right.
     pub later: bool,
-    /// Japan's Vols. 1 and 2 ([`Volume::early`]): their own layouts, and
-    /// every number in full width with its unit after it.
+    /// A Japanese disc: its own layouts, and every number in full width
+    /// with its unit after it.
+    pub japan: bool,
+    /// Japan's Vols. 1 and 2 ([`Volume::early`]): the help at once.
     pub early: bool,
 }
 
@@ -222,6 +224,7 @@ impl Env {
             world: piney_data::tables::world::of(v),
             volume: v,
             later: v.later(),
+            japan: v.japan(),
             early: v.early(),
         }
     }
@@ -236,33 +239,45 @@ impl Env {
         self.members() + PEOPLE.len() + PLAYERS.len() + if self.later { LATER_NPCS.len() } else { 0 }
     }
 
-    /// Outbreak's book.cpp, which Quarantine keeps: book VIII's Grunties
-    /// all met stop their page's help.
+    /// Outbreak's book.cpp, which Quarantine keeps, Japan's too: book
+    /// VIII's Grunties all met stop their page's help.
     pub fn outbreak(&self) -> bool {
-        self.volume.revision() >= Revision::Out
+        self.later && self.volume.number() >= 3
     }
 
-    /// The font its numbers are in: `ccKanji`'s kt 1, 0 as the text on Japan's
-    /// Vols. 1 and 2.
+    /// Quarantine, whose books III and IV stop at everyone met and traded
+    /// with and every enemy slain, not at a cap.
+    pub fn quarantine(&self) -> bool {
+        self.volume.game() == Game::Quarantine
+    }
+
+    /// Mutation's book.cpp as America has it, which moved the lists' keys
+    /// and writes book IV's window mode; Japan's Vol. 4 does not.
+    pub fn american(&self) -> bool {
+        self.later && !self.japan
+    }
+
+    /// The font its numbers are in: `ccKanji`'s kt 1, 0 as the text in
+    /// Japanese.
     fn number_kt(&self) -> Kt {
-        if self.early { Kt::SmallProportional } else { Kt::SmallFixed }
+        if self.japan { Kt::SmallProportional } else { Kt::SmallFixed }
     }
 
-    /// `ascii`, a number as `sprintf` wrote it, as the disc shows it: on
-    /// Japan's Vols. 1 and 2 in full width with its `unit`.
+    /// `ascii`, a number as `sprintf` wrote it, as the disc shows it: in
+    /// Japanese in full width with its `unit`.
     fn number(&self, ascii: &str, unit: &str) -> Vec<u8> {
-        if self.early { [full_width(ascii.as_bytes()), encode(unit)].concat() } else { ascii.as_bytes().to_vec() }
+        if self.japan { [full_width(ascii.as_bytes()), encode(unit)].concat() } else { ascii.as_bytes().to_vec() }
     }
 
     /// `n` and `unit` (`"%d%s"`) in a line of text.
     fn count(&self, n: i32, unit: &str) -> Vec<u8> {
         let digits = n.to_string().into_bytes();
-        [if self.early { full_width(&digits) } else { digits }, encode(unit)].concat()
+        [if self.japan { full_width(&digits) } else { digits }, encode(unit)].concat()
     }
 
-    /// Where a list page puts its button: x 61, 71 from Mutation on.
+    /// Where a list page puts its button: x 61, America's 71 from Mutation on.
     pub fn list_button_x(&self) -> f32 {
-        if self.later { 71.0 } else { 61.0 }
+        if self.american() { 71.0 } else { 61.0 }
     }
 }
 
@@ -334,16 +349,17 @@ impl Book {
 
     /// `CheckBookLimit(idx, val)` (0x0040c570): `val` past this book's cap
     /// for counter `idx` on the volume sets `countOver` and comes back as
-    /// the cap; on Quarantine (Outbreak's code, its tables' fourth row)
-    /// it stays `val`.
+    /// the cap; on Quarantine (the tables' fourth row) it stays `val`, but
+    /// in book VIII, and books III and IV have no cap (QUA gcmn 0x0030dca0).
     pub fn check_book_limit(&mut self, env: &Env, idx: i32, val: i32) -> i32 {
         self.count_over = 0;
         let vol = env.volume.number() - 1;
-        let capped = !env.outbreak() || vol < 3;
+        let capped = !env.quarantine() || self.ty == 7;
         let t = env.t;
         let (table, per): (&[i32], i32) = match self.ty {
             0 => (t.limits_1, 2),
             1 => (t.limits_2, 3),
+            2 | 3 if env.quarantine() => return val,
             2 => (t.limits_3, 2),
             3 => (t.limits_4, 1),
             4 => (t.limits_5, 1),
@@ -422,7 +438,7 @@ impl Book {
         };
         let shown = self.sel + self.scroll.all_index;
         // The cursor's cells and a list's scroll bar, by disc.
-        let by = |america, japan| if env.early { japan } else { america };
+        let by = |america, japan| if env.japan { japan } else { america };
         match self.ty {
             0 => cursor(self, 16, self.sel),
             1 => cursor(self, by(19, 23), self.sel),
@@ -530,7 +546,7 @@ impl Book {
                 Step::Help(v) => self.help_disp = v,
                 Step::Se(n) => x.se(n),
                 Step::Flash => {
-                    m.menu_fade.entry_flash(5, 0x80ff_ffff);
+                    m.menu_fade.flash(5, 0x80ff_ffff);
                 }
                 Step::Frames(n) => {
                     if n > 1 {
@@ -839,7 +855,7 @@ impl Task {
             Stage::Start => self.stage = Stage::FadeOut,
             Stage::FadeOut => {
                 if self.fade < 0 {
-                    self.fade = m.menu_fade.entry_fade(12, 0, 0x8000_0000);
+                    self.fade = m.menu_fade.entry(12, 0, 0x8000_0000);
                 }
                 if !check_fade(m, self.fade) {
                     // StillOff, state 2, ccSys.bgColor black.
@@ -863,7 +879,7 @@ impl Task {
             }
             Stage::Stream => {
                 if self.stream_done {
-                    m.menu_fade.entry_flash(12, 0x8060_8080);
+                    m.menu_fade.flash(12, 0x8060_8080);
                     x.req.push(Request::BookStream(None));
                     x.req.push(Request::WorldHidden(false));
                     self.state = 1;

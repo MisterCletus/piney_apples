@@ -897,9 +897,15 @@ impl App {
                 });
             }
             let begin_step = measure.then(Instant::now);
+            if self.redraw_trace.is_some() {
+                piney_world::deck_probe::begin();
+            }
             let mut frame = self.deck.history.capture(self.deck.snow, self.deck.shadows, || self.mode.step(&self.pad));
             if let (Some(t), Some(trace)) = (begin_step, &mut self.redraw_trace) {
                 trace.stages.step += t.elapsed();
+            }
+            if let Some(trace) = &mut self.redraw_trace {
+                trace.stages.probe = piney_world::deck_probe::end();
             }
             self.deck.detail(&mut frame);
             if let Some(renderer) = &mut self.renderer {
@@ -1026,6 +1032,7 @@ impl App {
                 None
             };
             self.deck.history.3.retry.mode = self.deck.pivot;
+            self.deck.history.3.retry.partial_mode = self.deck.partial_mode;
             let mut result = self.deck.history.advance(scene, continuous, self.undrawn.pair(), camera, target);
             if self.deck.shadows
                 && let Ok((mid, ..)) = &mut result
@@ -1797,8 +1804,8 @@ fn make_mode(name: &str, assets: &mut Assets, o: &Options) -> Result<Box<dyn Mod
         // Straight into The World on a new game's save (NewGame(0) over
         // ccSaveData::Init), the player named Kite: `world` in Mac Anu, `world:N` in
         // Root Town N (`saveData.lastTown`), `field:N` in story area N's field (as
-        // event 2's `area` and `scene` leave it for 14); `field:N/TYPE,ROW[,HACK
-        // [,SEED]]` with another field's type, weather row, hack flag and seed.
+        // event 2's `area` and `scene` leave it for 14); `field:N/TYPE,ROW[,SEED]`
+        // with another field's type, weather row and seed.
         "world" | "field" | "dungeon" => {
             let mut disc = crate::open_disc(&o.iso).map_err(|e| format!("{}: {e}", o.iso.display()))?;
             // The event task as a new game brings it here (the boot, the
@@ -1845,8 +1852,7 @@ fn make_mode(name: &str, assets: &mut Assets, o: &Options) -> Result<Box<dyn Mod
                     let [ty, row, ..] = v[..] else { return Err(format!("{kind}:{arg}/{look}: want TYPE,ROW")) };
                     w.field_type = ty;
                     w.weather = row;
-                    w.hack = v.get(2).copied().unwrap_or(w.hack);
-                    w.field_seed = v.get(3).copied().unwrap_or(w.field_seed);
+                    w.field_seed = v.get(2).copied().unwrap_or(w.field_seed);
                 }
                 scene.change_scene(SceneTarget::field(town, n), &mut state.save);
                 // The dungeon as its entrance leaves it: ChangeArea(2, 0).
@@ -1994,6 +2000,8 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
             "--deck-shadows" => deck.shadows = true,
             "--deck-models" => deck.models = true,
             "--deck-pivot" => deck.pivot = deck::Pivot::Show,
+            "--deck-scenery" => deck.partial_mode = deck::Pivot::Show,
+            "--deck-scenery-observe" => deck.partial_mode = deck::Pivot::Observe,
             "--deck-observe" => deck.pivot = deck::Pivot::Observe,
             "--deck-exact" => deck.exact = true,
             "--trace-field" => deck.wait_for_field = true,
@@ -2014,7 +2022,7 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
                 volume_arg = piney_data::volume::Volume::named(&said);
                 if volume_arg.is_none() {
                     tracing::error!(
-                        "--volume wants 1-4 or inf, mut, out, qua (5, 6, infj or mutj for Japan's first two), not {said:?}"
+                        "--volume wants 1-4 or inf, mut, out, qua (5 to 8, or infj, mutj, outj, quaj, for Japan's), not {said:?}"
                     );
                     return ExitCode::from(2);
                 }
@@ -2079,6 +2087,7 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
                 println!("--deck-direct: use the Deck deadline directly with --deck-rate");
                 println!("--deck-shadows: rebuild matched shadow volumes at each accepted midpoint");
                 println!("--deck-models: recover nearby animated models in world space");
+                println!("--deck-scenery / --deck-scenery-observe: show or only measure partial scenery recovery");
                 println!("--deck-pivot: retry low-match follow-camera moves with a stable target");
                 println!("--deck-observe: measure the same retry but retain the original decision");
                 println!("--deck-motion: sample short field camera turns on their arc for matched scenery");
@@ -2678,6 +2687,10 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
     let (tuning, mouse_camera) = (settings::tuning::tuning(&run), settings::tuning::mouse(&run));
     let fast = fast::FastForward::new(fast::Config::of(&run));
     let state_controls = states::Controls::new(states::Config::of(&run));
+    if deck.partial_mode != deck::Pivot::Off && deck.pivot != deck::Pivot::Show {
+        tracing::error!("Scenery comparison requires --deck-pivot");
+        return ExitCode::from(2);
+    }
     if (deck.shadows || deck.models) && deck.pivot != deck::Pivot::Show {
         tracing::error!("--deck-shadows and --deck-models require --deck-pivot");
         return ExitCode::from(2);

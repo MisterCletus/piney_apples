@@ -515,7 +515,7 @@ fn wait(r: Resume) -> Flow {
 
 /// `ccScFade::EntryFlash(menuFade, 10, 0x50e0c000, ...)`.
 fn flash(m: &mut MenuCtrl) {
-    m.menu_fade.entry_flash(10, 0x50e0_c000);
+    m.menu_fade.flash(10, 0x50e0_c000);
 }
 
 /// `ccNoiz::SetNoiz(n, n, n)` on the menu's noise.
@@ -564,7 +564,7 @@ pub fn gt_hack_menu(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
                 m.msg.disp_info([Some(&l0), Some(&l1), None, None], &names);
             } else if m.wait_count >= 31 {
                 m.wait_count = 0;
-                m.menu_fade.entry_flash2(2, 8, 0x1c40_40ff);
+                m.menu_fade.flash2(2, 8, 0x1c40_40ff);
                 x.se(SE_BUZZ);
                 m.temp[4] += 1;
             }
@@ -610,7 +610,7 @@ fn run(m: &mut MenuCtrl, x: &mut Ctx, r: Resume) -> Flow {
                 noise_rand(m, x);
             }
             if wc == 45 {
-                m.fade = m.menu_fade.entry_fade(20, 0, 0x8000_0000) as i16;
+                m.fade = m.menu_fade.entry(20, 0, 0x8000_0000) as i16;
             }
             if m.fade < 0 || check_fade(m, i32::from(m.fade)) {
                 m.wait_count += 1;
@@ -692,7 +692,7 @@ fn run(m: &mut MenuCtrl, x: &mut Ctx, r: Resume) -> Flow {
                 x.req.push(Request::WorldHidden(false));
                 // `$a2` still holds the 0x80000000 bgColor was or'd with:
                 // from black to clear.
-                m.fade = m.menu_fade.entry_fade(20, 0x8000_0000, 0) as i16;
+                m.fade = m.menu_fade.entry(20, 0x8000_0000, 0) as i16;
                 x.req.push(Request::WakeAll);
                 m.wait_count = 0;
                 run(m, x, Resume::Noise)
@@ -740,7 +740,7 @@ fn run(m: &mut MenuCtrl, x: &mut Ctx, r: Resume) -> Flow {
 /// OK passed or cancel: the fade to black, the frame closing, the texts
 /// out, until the fade is done.
 fn out(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
-    m.fade = m.menu_fade.entry_fade(20, 0, 0x8000_0000) as i16;
+    m.fade = m.menu_fade.entry(20, 0, 0x8000_0000) as i16;
     m.menu_status = 3;
     let scene = x.texts.hack.scene.clone();
     if let Some(mut h) = m.hack.take() {
@@ -768,32 +768,32 @@ fn hacked(m: &mut MenuCtrl, x: &mut Ctx) {
     }
     x.req.push(Request::DeleteNoPartyMember);
     x.req.push(Request::GateHacked);
-    let early = m.volume.early();
-    if !early {
+    let japan = m.volume.japan();
+    if !japan {
         x.req.push(Request::GateHackSound(2));
     }
     let v = (i32::from(x.save.save.i16(AREA_COUNT)) + 1).min(10000);
     x.save.save.set_i16(AREA_COUNT, v as i16);
     x.req.push(Request::GoToArea([m.temp[0], m.temp[1], m.temp[2]]));
-    if early {
+    if japan {
         x.req.push(Request::GateHackSound(2));
     }
 }
 
 /// `GtHackMenuDisp`: the button bar under the screen, "Rotate",
-/// "Add/Subtract", "Execute", "Cancel" beside the pad's marks. On Japan's
-/// Vols. 1 and 2 in the large font, circle for "Execute" and cross for "Cancel".
+/// "Add/Subtract", "Execute", "Cancel" beside the pad's marks. In
+/// Japanese in the large font, circle for "Execute" and cross for "Cancel".
 pub fn gt_hack_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
     let a = m.alpha;
-    let early = m.volume.early();
+    let japan = m.volume.japan();
     extract_menu(m, x.texts.hack.bar.clone());
-    if early {
+    if japan {
         m.menu_kt = 1;
         set_clm_large(&mut m.kanji, 6, 0, 0, 1);
     } else {
         set_clm(&mut m.kanji, 12, 1);
     }
-    let (bar, dy) = if early { ([66.0, 194.0, 304.0, 416.0], 400.0) } else { ([68.0, 180.0, 314.0, 418.0], 402.0) };
+    let (bar, dy) = if japan { ([66.0, 194.0, 304.0, 416.0], 400.0) } else { ([68.0, 180.0, 314.0, 418.0], 402.0) };
     let k = &mut m.kanji;
     k.set_colour(COL_TEXT);
     k.set_alpha(a);
@@ -806,7 +806,7 @@ pub fn gt_hack_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
     set_type(w, 2);
     // The D-pad twice: its left and right lit by "Rotate", its up and down
     // by "Add/Subtract".
-    let pad = if early { 160.0 } else { 144.0 };
+    let pad = if japan { 160.0 } else { 144.0 };
     w.set_colour(COL_SHORT);
     w.set_alpha(a);
     for (dx, dy, c) in [(32.0, 404.0, 20), (50.0, 404.0, 22), (pad + 9.0, 395.0, 21), (pad + 9.0, 413.0, 23)] {
@@ -820,7 +820,7 @@ pub fn gt_hack_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
         (pad + 18.0, 404.0, 22),
         (41.0, 395.0, 21),
         (41.0, 413.0, 23),
-        (if early { 288.0 } else { 296.0 }, 402.0, x.texts.volume.region().pick(19, 16)),
+        (if japan { 288.0 } else { 296.0 }, 402.0, x.texts.volume.region().pick(19, 16)),
         (400.0, 402.0, x.texts.volume.region().pick(16, 19)),
     ] {
         w.dx = dx;

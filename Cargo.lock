@@ -4623,7 +4623,9 @@ dependencies = [
  "piney-input",
  "piney-probe",
  "piney-render",
+ "piney-rules",
  "serde",
+ "tracing",
 ]
 
 [[package]]
@@ -4817,7 +4819,6 @@ name = "piney-toppage"
 version = "0.1.0"
 dependencies = [
  "piney-data",
- "piney-demo",
  "piney-desktop",
  "piney-input",
  "piney-probe",

@@ -19,6 +19,7 @@ use crate::menus::about;
 use crate::menus::merchant::{TPC_TRADE_LIST_SW, add_trade_count};
 use crate::menus::system::{extract_menu, push_msg_requests};
 use crate::menus::talk::{Added, SpcGift, SpcItem, add_spc_item, add_spc_item_after, tell_done};
+use crate::names::Names;
 use crate::spr::{Grid, Spr, font_type, make_num, set_clm, slot_rows};
 use crate::talk::{self, MenuTail, Then};
 use crate::window::{SelectBox, disp_square, disp_square_sb, disp_target, set_type};
@@ -299,7 +300,7 @@ fn trade_rate(x: &Ctx, row: Option<&[i16; 14]>, code: i32) -> i32 {
 /// MUT gcmn 0x0056ee74): `saveData.spcParam[id]`, from Mutation on 18-20
 /// in the extension; `None` off the table.
 fn spc_at(x: &Ctx, id: i32, field: usize) -> Option<usize> {
-    let members = if x.texts.volume.later() { 21 } else { 18 };
+    let members = x.texts.volume.characters();
     usize::try_from(id).ok().filter(|&i| i < members).map(|i| by_id::spc_param(i) + field)
 }
 
@@ -590,7 +591,7 @@ pub fn trade_sub_menu(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
             m.lists[i].disp = 4;
             if m.lists[i].index == 0 {
                 let h = help(x, 1);
-                let third = (!x.texts.volume.early()).then_some(&h[2][..]);
+                let third = (!x.texts.volume.japan()).then_some(&h[2][..]);
                 open_info(m, x, [Some(&h[0]), Some(&h[1]), third]);
             }
             m.lists[i].my = 0;
@@ -1191,6 +1192,7 @@ pub fn trade_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
     m.item_icon.set_grid(Grid::ITEM_ICONS);
     let up = from_int(crate::menus::shop::icon_up(x));
     let fr = x.frame_rate;
+    let names = Names::listed(x, m.menu);
     let mut buf = Vec::new();
     let mut row = 0i32;
     for s2 in 0..nt {
@@ -1203,9 +1205,8 @@ pub fn trade_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
             let (cat, id) = (i32::from(it.cat), i32::from(it.id));
             push_slot(x.texts.volume, &mut buf, &items.item_name(cat, id));
             let c = if m.exception_disp != 1 { 0 } else { 7 };
-            m.setting[1].set_colour(c);
-            m.item_icon.set_colour(c);
-            m.font.set_colour(c);
+            let rgb = names.colour(x, (cat, id), c);
+            (m.setting[1].rgb, m.item_icon.rgb, m.font.rgb) = (rgb, rgb, rgb);
             m.setting[1].set_alpha(a);
             m.setting[1].dx = 52.0;
             m.setting[1].dy = y;
@@ -1244,9 +1245,8 @@ pub fn trade_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
             let (cat, id) = (i32::from(it.cat), i32::from(it.id));
             push_slot(x.texts.volume, &mut buf, &items.item_name(cat, id));
             let c = if m.exception_disp != 2 { 0 } else { 7 };
-            m.setting[2].set_colour(c);
-            m.item_icon.set_colour(c);
-            m.font.set_colour(c);
+            let rgb = names.colour(x, (cat, id), c);
+            (m.setting[2].rgb, m.item_icon.rgb, m.font.rgb) = (rgb, rgb, rgb);
             m.setting[2].set_alpha(a);
             m.setting[2].dx = 306.0;
             m.setting[2].dy = y;

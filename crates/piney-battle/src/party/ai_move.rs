@@ -11,7 +11,7 @@ use piney_data::volume::{Revision, Volume};
 
 use crate::chara::Body;
 use crate::geom::{self, F, V4};
-use crate::party::ai::{Call, Chat, Ctx, Runtime, check_action, distance_to_target};
+use crate::party::ai::{Call, Chat, Ctx, Runtime, TSUKASA, check_action, distance_to_target};
 use crate::party::navi::{self, NaviWorld, PathMap, TownMap};
 use crate::rules::damage::fptosi;
 
@@ -537,11 +537,17 @@ impl Ctx<'_> {
     /// `ccAI::MessageIndex()` (gcmn 0x0058dc40): the body's character id,
     /// another row for id 1 while `saveData` +0x220d is set: 18, on
     /// Quarantine 21 (QUA gcmn 0x004a5ec8; its tables grew to 22 rows).
-    /// Japan's Vol. 1 has the id alone.
+    /// Japan's Vol. 1 has the id alone, its Vol. 4 too (QUAJ gcmn
+    /// 0x005d2520), where an id that is no member's reads row 0.
     pub fn message_index(&self, me: usize) -> i32 {
         let id = i32::from(self.scene.chars[self.body_of(me)].base().id);
-        let other = if self.t.volume == Volume::Qua { 21 } else { 18 };
-        if id == 1 && !self.first() && self.save.u8(0x220d) != 0 { other } else { id }
+        let other = match self.t.volume {
+            Volume::InfJp => return id,
+            Volume::QuaJp => return if (0..21).contains(&id) { id } else { 0 },
+            Volume::Qua => 21,
+            _ => 18,
+        };
+        if id == 1 && self.save.u8(0x220d) != 0 { other } else { id }
     }
 
     fn line(&mut self, me: usize, table: TownLine) {
@@ -601,7 +607,7 @@ impl Ctx<'_> {
             let a = self.ai_at(me);
             a.navi_finish = 1;
             a.act_type = 0;
-            if self.t.volume.later() {
+            if self.t.volume.after_inf() {
                 self.stand(body);
                 if drop_cmd && !listed {
                     let a = self.ai_at(me);
@@ -875,7 +881,10 @@ impl Ctx<'_> {
             99 => {
                 if self.count_down(me) {
                     let k = (ee_rem(self.rng.rand() >> 3, 6) + 5) as i16;
-                    if (self.scene.chars[body].base().id == 1 && k == 7) || self.ai_ref(me).act_type_old == k {
+                    // Orca has no act 7, nor have Quarantine's last three
+                    // (QUA gcmn 0x004964b0).
+                    let without = k == 7 && matches!(self.scene.chars[body].base().id, 1 | TSUKASA..);
+                    if without || self.ai_ref(me).act_type_old == k {
                         self.ai_at(me).act_time = 1;
                     } else {
                         self.ai_at(me).act_time = 0;
@@ -1078,7 +1087,7 @@ impl Ctx<'_> {
     /// From Mutation on, Kite rides the Grunty (`pgRideFlag`): the member
     /// neither greets him nor goes to him.
     fn riding(&self) -> bool {
-        self.t.volume.later() && self.game.pg_ride_flag != 0
+        self.t.volume.after_inf() && self.game.pg_ride_flag != 0
     }
 
     /// `actType` 96: waiting for Kite (while transferring in, `actNum` 13,

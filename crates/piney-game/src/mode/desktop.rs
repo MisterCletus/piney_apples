@@ -27,7 +27,7 @@ use piney_render::Frame;
 use piney_toppage::TopPage;
 
 use crate::host::story::Announcements;
-use crate::host::stream::{FileList, StreamPlayer};
+use crate::host::stream::{FileList, Place as StreamPlace, StreamPlayer};
 use crate::mode::{Event, Mode};
 
 /// `game.status` on the desktop.
@@ -396,21 +396,6 @@ impl Host for Bridge<'_> {
     /// sets it anew first. Nothing here shows it.
     fn generate_area(&mut self, _words: [Option<i32>; 3]) {}
 
-    /// Mutation's `grunty_mail` (case 168, MUT main 0x001c77a8), in M201's
-    /// set-up: unless mail 324 was ever delivered (`mailList[324]`), it
-    /// arrives once some town 1-4 has a grown Grunty in each of its three
-    /// pens (`ccPgAdultCheck(town, 0..2)` not negative).
-    fn grunty_mail(&mut self) {
-        const MAIL: usize = 324;
-        let save = self.save();
-        if save.mail(MAIL) != 0 {
-            return;
-        }
-        if (1..=4).any(|town| (0..3).all(|pen| piney_battle::party::ride::adult_check(save, town, pen) >= 0)) {
-            save.new_mail(MAIL);
-        }
-    }
-
     fn name_entry_start(&mut self) {
         if self.st.skip_name_entry {
             return;
@@ -501,9 +486,10 @@ impl Host for Bridge<'_> {
         let iso = self.st.iso.clone();
         let game = piney_sound::stream::StreamGame { status: self.st.status, field: 0 };
         let data = self.st.archive.clone();
+        let place = StreamPlace { list: FileList::Desktop, screen: Default::default() };
         let Bridge { target, st } = self;
         let started = usize::try_from(num).map_err(|_| format!("stream {num}")).and_then(|n| {
-            StreamPlayer::event(&iso, data.as_deref(), n, target.state_mut(), game, FileList::Desktop, &mut st.events)
+            StreamPlayer::event(&iso, data.as_deref(), n, target.state_mut(), game, place, &mut st.events)
         });
         match started {
             Ok(p) => self.st.stream = Some(p),
@@ -1137,10 +1123,12 @@ mod tests {
     /// and every save byte it changed.
     #[test]
     fn announcements_match_the_game() {
-        use piney_data::volume::Volume::{Inf, InfJp, Mut, MutJp, Out, Qua};
+        use piney_data::volume::Volume::{Inf, InfJp, Mut, MutJp, Out, OutJp, Qua, QuaJp};
         for (volume, suffix, cases) in [
             (InfJp, "_jp", 135),
             (MutJp, "_mut_jp", 143),
+            (OutJp, "_out_jp", 159),
+            (QuaJp, "_qua_jp", 160),
             (Inf, "", 159),
             (Mut, "_mut", 160),
             (Out, "_out", 160),

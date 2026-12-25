@@ -11,13 +11,14 @@ use piney_desktop::eef::from_int;
 
 use piney_battle::rules::item::{grunty_called, item_useful};
 use piney_data::save::bag;
-use piney_data::volume::{Region, Volume};
+use piney_data::volume::{Region, Revision, Volume};
 
 use crate::Request;
 use crate::ctrl::{Ctx, Flow, MenuCtrl, SE_MOVE, SE_OK};
 use crate::items::{self, ITEMS, Item};
 use crate::menus::personal::{self, Tail, check, check_fade, delete_fade, key, open_info2, pers};
 use crate::menus::system::extract_menu;
+use crate::names::Names;
 use crate::spr::{font_type, make_num, slot_rows};
 use crate::window::{SelectBox, disp_button, disp_scroll_bar, disp_square_tag, set_type};
 use piney_desktop::draw::kanji::slots::push_slot;
@@ -146,9 +147,9 @@ pub fn important_item_menu(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
                         refuse(m, 1);
                     } else if useful == 2 {
                         m.menu_status = 3;
-                        let (first, early) = (x.texts.volume.first(), x.texts.volume.early());
+                        let early = x.texts.volume.early();
                         if cat == 15 && it.id == GRUNTY_FLUTE {
-                            if g.area == 1 && !first && (g.field == 13 || g.field == 67) {
+                            if g.area == 1 && flute_refused(x.texts.volume, g.field) {
                                 refuse(m, 4);
                             } else if g.in_battle != 0 {
                                 refuse(m, 5);
@@ -354,7 +355,7 @@ fn grunty_call(m: &mut MenuCtrl, x: &mut Ctx, i: usize) -> Flow {
 /// black, 0, 0, 512, 448)` covers the screen for a frame, the message is
 /// shut at once, the tasks woken, and the menu fades back in.
 pub fn book_closed(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
-    let id = m.menu_fade.entry_fade(1, 0x8000_0000, 0x8000_0000);
+    let id = m.menu_fade.entry(1, 0x8000_0000, 0x8000_0000);
     m.msg.close_instant();
     x.req.push(Request::WakeAll);
     crate::disp::disp(m, x);
@@ -374,6 +375,26 @@ pub fn book_fade(m: &mut MenuCtrl, id: i32, x: &mut Ctx) -> Option<crate::ctrl::
     None
 }
 
+/// Whether the Grunty flute calls nobody in story field `field`: 13 and 67,
+/// but on Japan's Vol. 1; 66 and 91 too after America's Infection (MUT gcmn
+/// 0x0054de90).
+fn flute_refused(volume: Volume, field: i32) -> bool {
+    match field {
+        13 | 67 => !volume.first(),
+        66 | 91 => volume.after_inf(),
+        _ => false,
+    }
+}
+
+/// Whether the flute is grey there: 66 and 91 from America's Outbreak on
+/// alone (OUT gcmn's ImportantItemMenuDisp).
+fn flute_greyed(volume: Volume, field: i32) -> bool {
+    match field {
+        66 | 91 => volume.revision() >= Revision::Out,
+        _ => flute_refused(volume, field),
+    }
+}
+
 /// Whether ImportantItemMenuDisp greys a key item.
 fn key_item_greyed(x: &Ctx, it: Item) -> bool {
     let (cat, id) = (i32::from(it.cat), i32::from(it.id));
@@ -390,9 +411,7 @@ fn key_item_greyed(x: &Ctx, it: Item) -> bool {
     }
     let mut grey = false;
     if cat == 15 && it.id == GRUNTY_FLUTE {
-        // Japan's Vol. 1 bars it from no field.
-        let barred = !x.texts.volume.first() && (g.field == 13 || g.field == 67);
-        grey = g.in_battle != 0 || g.area != 1 || barred;
+        grey = g.in_battle != 0 || g.area != 1 || flute_greyed(x.texts.volume, g.field);
     }
     if cat == 15 && RYU_BOOKS.contains(&it.id) && g.area != 0 {
         grey = true;
@@ -456,6 +475,7 @@ pub fn important_item_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
     slot_rows(&mut m.setting[1]);
     font_type(&mut m.font, 1);
     let dy = i32::from(l.dy);
+    let names = Names::listed(x, m.menu);
     let mut buf = Vec::new();
     let (mut row, mut kanji) = (0i32, 0usize);
     for (k, &it) in list.iter().enumerate() {
@@ -471,8 +491,8 @@ pub fn important_item_menu_disp(m: &mut MenuCtrl, x: &mut Ctx) {
             m.reverse_head = if grey { m.reverse_head | bit } else { m.reverse_head & !bit };
         }
         let c = if grey { 0 } else { 7 };
-        m.setting[kanji].set_colour(c);
-        m.font.set_colour(c);
+        let rgb = names.colour(x, (i32::from(it.cat), i32::from(it.id)), c);
+        (m.setting[kanji].rgb, m.font.rgb) = (rgb, rgb);
         m.setting[kanji].set_alpha(m.kanji_alpha);
         m.font.set_alpha(m.kanji_alpha);
         let y = (row + (kanji as i32) * 8) * 20 + 112;
@@ -695,9 +715,9 @@ pub fn throw_item_menu(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
             m.exception_disp = 1;
             m.menu_status = 1;
             m.init_cursors();
-            // From Mutation the list is fitted again at once (MUT gcmn
+            // From America's Mutation the list is fitted again at once (MUT gcmn
             // 0x00550054), so the frame draws it without what was thrown.
-            if x.texts.volume.later() {
+            if x.texts.volume.after_japan() {
                 throw_list(m, x, true);
             }
             m.proccess = 1;

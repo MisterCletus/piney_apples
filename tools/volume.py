@@ -28,7 +28,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXECUTABLES = {"infection": "SLUS_202.67", "mutation": "SLUS_205.62", "outbreak": "SLUS_205.63",
-               "quarantine": "SLUS_205.64", "infection-jp": "SLPS_251.21", "mutation-jp": "SLPS_251.43"}
+               "quarantine": "SLUS_205.64", "infection-jp": "SLPS_251.21", "mutation-jp": "SLPS_251.43",
+               "outbreak-jp": "SLPS_251.58", "quarantine-jp": "SLPS_252.02"}
 DISC = os.environ.get("PINEY_VOLUME", "infection")
 if DISC not in EXECUTABLES:
     raise SystemExit("PINEY_VOLUME=%s: want one of %s" % (DISC, ", ".join(EXECUTABLES)))
@@ -39,8 +40,20 @@ FIRST = DISC == "infection-jp"
 EARLY = DISC in ("infection-jp", "mutation-jp")
 NAME = DISC.removesuffix("-jp")
 AMERICAN_INFECTION = DISC == "infection"
-# The engine of American Mutation or a later disc (Volume::later).
-LATER = NAME != "infection" and not JAPAN
+# The engine of Japan's Vol. 4 or a later disc (Volume::later).
+LATER = NAME != "infection" and not JAPAN or DISC == "quarantine-jp"
+# Made after America's Infection: Japan's Vol. 3 on (Volume::after_inf).
+AFTER_INF = LATER or DISC == "outbreak-jp"
+# The characters that can walk in the party (spcAIParam's rows): Quarantine
+# adds Tsukasa, Subaru and Sora, whose charTbl rows Mutation already has.
+MEMBERS = 21 if NAME == "quarantine" else 18
+# The disc whose names the program goes by: its own, or a stripped one's
+# donor's (Volume::donor).
+NAMED = {"mutation": "infection", "outbreak": "infection", "quarantine": "infection",
+         "quarantine-jp": "outbreak-jp"}.get(DISC, DISC)
+# ccSaveData's cameraMode, and the Flag Race's ranks and prizes: Japan's
+# Vols. 3 and 4 have neither `voice` nor `strWinMode` before them.
+SAVE_CAMERA_MODE, SAVE_RACE, SAVE_RACE_PRIZES = (0x842F, 0x8430, 0x8460) if JAPAN else (0x8431, 0x8432, 0x8462)
 
 
 def paths(name):
@@ -108,14 +121,15 @@ def loop_rows(prog, func, name):
 
 
 def carried_rows(prog, ref, name, row):
-    """How many `row`-byte rows global `name` has in a later volume's
-    Program `prog`, whose sidecar carries Infection's name with Infection's
-    size (Infection's Program `ref`). Where the code states the count
-    (WALKERS), the code's; else, where the next global is Infection's
-    neighbour too, Infection's size plus however much the gap grew, rounded
-    up to a row and at most the gap; where that neighbour sits elsewhere, up
-    to the next global; where it has no name here, Infection's size, at most
-    the gap. As piney-gen's placement and manifest do."""
+    """How many `row`-byte rows global `name` has in a stripped volume's
+    Program `prog`, whose sidecar carries its donor's name with the donor's
+    size (the donor's Program `ref`). Where the code states the count
+    (WALKERS), the code's; else, where the next global is the donor's
+    neighbour too, the donor's size plus however much the gap grew, rounded
+    up to a row and at most the gap; where that neighbour sits elsewhere, or
+    the table went from the overlay to main, up to the next global; where it
+    has no name here, the donor's size, at most the gap. As piney-gen's
+    placement and manifest do."""
     import bisect
 
     if name in WALKERS:
@@ -125,12 +139,15 @@ def carried_rows(prog, ref, name, row):
         i = bisect.bisect_right(p._starts, va)
         return p.symbols[i] if i < len(p.symbols) else None
 
+    def in_overlay(p, va):
+        return p.overlay is not None and va >= p.overlay.base
+
     s, r = prog.symbol_named(name), ref.symbol_named(name)
     n, rn = following(prog, s.value), following(ref, r.value)
     gap, ref_gap = n.value - s.value, rn.value - r.value
     if n.name == rn.name:
         rows = min(-(-(r.size + gap - ref_gap) // row), gap // row)
-    elif prog.symbol_named(rn.name) is not None:
+    elif prog.symbol_named(rn.name) is not None or in_overlay(prog, s.value) != in_overlay(ref, r.value):
         rows = gap // row
     else:
         rows = min(r.size, gap) // row
@@ -164,7 +181,8 @@ def places():
     """A Japanese disc's rows (crates/piney-gen/src/japan/<disc>.tsv), those
     it lacks left out."""
     path = os.path.join(ROOT, "crates", "piney-gen", "src", "japan", DISC + ".tsv")
-    cells = [line.split("\t") for line in open(path) if not line.startswith("#")]
+    with open(path) as f:
+        cells = [line.split("\t") for line in f if not line.startswith("#")]
     return [(SECTIONS[c[0]], int(c[1], 16), int(c[3], 16), int(c[2], 16)) for c in cells if c[1] != "-" and c[2] != "-"]
 
 
@@ -261,11 +279,12 @@ def classes(path):
 
 
 def member(cls, off):
-    """This disc's offset of what Infection keeps at `off` of class `cls`."""
+    """This disc's offset of what Infection keeps at `off` of class `cls`:
+    Japan's Vol. 4 by its Vol. 3's types."""
     if not JAPAN:
         return off
     at, name = max((at, name) for name, at in classes(INF_ELF)[cls][1].items() if at <= off)
-    here = classes(ELF)[cls][1].get(name)
+    here = classes(paths(NAMED)[0])[cls][1].get(name)
     if here is None:
         raise KeyError("%s::%s (Infection +0x%x) is not in %s" % (cls, name, off, DISC))
     return here + off - at
@@ -283,21 +302,25 @@ def skill_at(inf_off):
 
 def ai_at(inf_off):
     """ccAI's field at Infection's offset `inf_off`, in this volume. From
-    Mutation on an int at +0x24 (the attack command's target) moves
+    Japan's Vol. 3 on an int at +0x24 (the attack command's target) moves
     chatText to actSkill 4 on, and two shorts after actSkill (+0x9a,
     +0x9c) move lastMarker to noTurnRange 8 on; posOld on stays."""
-    if not LATER or inf_off < 0x24 or inf_off >= 0xD0:
+    if not AFTER_INF or inf_off < 0x24 or inf_off >= 0xD0:
         return inf_off
     return inf_off + (4 if inf_off < 0x96 else 8)
 
 
-def callee(caller, nth, overlay="gcmn"):
+def callee(caller, nth, overlay="gcmn", name=None):
     """The `nth` (from 0) of the functions without a name that the
     volume's function `caller` calls, in the order of its calls: how a
     harness finds a function a later volume adds (piney-gen's
-    `callee_table` finds their tables the same way)."""
+    `callee_table` finds their tables the same way). Japan's Vols. 3 and 4
+    name it `name`."""
     import struct
     p = program(ELF, overlay)
+    own = p.symbol_named(name) if name else None
+    if own is not None:
+        return own.value
     start, end = span(caller, overlay)
     out = []
     for a in range(start, end, 4):
@@ -308,6 +331,12 @@ def callee(caller, nth, overlay="gcmn"):
             if not (hit and hit[1] == 0):
                 out.append(t)
     return out[nth]
+
+
+def note_hit():
+    """`ccAI::receiveDamage(damage)`, the AI's record of a hit, new with
+    Japan's Vol. 3 (MUT gcmn 0x005c1a60)."""
+    return callee("Influence__FP6ccChar", 0, name="receiveDamage__4ccAIFi")
 
 
 def found(name, caller, nth, overlay="gcmn"):
@@ -450,8 +479,9 @@ SLOT_SIZE = 0x8530 + 0x854 if LATER else 0x8530
 def mail_at(inf_off):
     """A MailList_control field's offset in this volume: from Mutation on
     PhotName holds 30 photos (Infection's 27), so Tempstream (+0x7c) and
-    what follows move 12 bytes on. Japan's discs state their own."""
-    if JAPAN:
+    what follows move 12 bytes on. Japan's first three discs state their
+    own; its Vol. 4 is America's (QUAJ desktop 0x00438eb0)."""
+    if JAPAN and not LATER:
         return member("MailList_control", inf_off)
     return inf_off if not LATER or inf_off < 0x7C else inf_off + 0xC
 
@@ -465,35 +495,50 @@ def item_list_at(save, ext, cid):
     return ext + 160 * (cid - 18)
 
 
+def skill_list_at(save, ext, cid):
+    """Character `cid`'s skill list, as [`item_list_at`]."""
+    if cid < 18:
+        return save + 0x1EC4 + 40 * cid
+    return ext + 0x420 + 40 * (cid - 18)
+
+
 # The remarks Mutation adds (piney_battle::party::chat::Remark), unnamed in
-# its code: our name, the caller and which of its unnamed callees, and
-# whether it takes the item's code.
-REMARKS = (("ChatMessagePhysicalTolerance", "ChatMessageAttack__4ccAIFP6ccCharii", 1, False),
-           ("ChatMessageMagicTolerance", "ChatMessageAttack__4ccAIFP6ccCharii", 2, False),
-           ("ChatMessageUseItem", "UseItem__4ccAIFiP6ccChar", 2, True),
-           ("ChatMessageUseLastItem", "UseItem__4ccAIFiP6ccChar", 1, True),
-           ("ChatMessageOnlyBuff", "ChatCommandBuffPlz__4ccAIFv", 2, False),
-           ("ChatMessageOnlyDebuff", "ChatCommandDeBuffPlz__4ccAIFv", 1, False))
+# its code but on Japan's Vol. 3: our name, the caller and which of its
+# unnamed callees, whether it takes the item's code, and Vol. 3's name.
+REMARKS = (("ChatMessagePhysicalTolerance", "ChatMessageAttack__4ccAIFP6ccCharii", 1, False,
+            "ChatMessagePhysicGuard__4ccAIFv"),
+           ("ChatMessageMagicTolerance", "ChatMessageAttack__4ccAIFP6ccCharii", 2, False,
+            "ChatMessageMagicGuard__4ccAIFv"),
+           ("ChatMessageUseItem", "UseItem__4ccAIFiP6ccChar", 2, True,
+            "ChatMessageUseItem__4ccAIFi"),
+           ("ChatMessageUseLastItem", "UseItem__4ccAIFiP6ccChar", 1, True,
+            "ChatMessageUseLastItem__4ccAIFi"),
+           ("ChatMessageOnlyBuff", "ChatCommandBuffPlz__4ccAIFv", 2, False,
+            "ChatMessageOutOfBuff__4ccAIFv"),
+           ("ChatMessageOnlyDebuff", "ChatCommandDeBuffPlz__4ccAIFv", 1, False,
+            "ChatMessageOutOfDebuff__4ccAIFv"))
 
 
 def remarks():
     """{address: (our name, takes the item's code)} of the remark
     functions; none on Infection."""
-    if not LATER:
+    if not AFTER_INF:
         return {}
-    return {callee(c, n): (name, item) for name, c, n, item in REMARKS}
+    if JAPAN:
+        return {span(own)[0]: (name, item) for name, _, _, item, own in REMARKS}
+    return {callee(c, n): (name, item) for name, c, n, item, _ in REMARKS}
 
 
 def last_menu_list():
     """`menuList`'s last row: 88 on Infection, 92 from Mutation on (its
-    `InitMenuList` loop, 93 rows), 85 on Japan's Vol. 1 and 86 on its
-    Vol. 2."""
+    `InitMenuList` loop, 93 rows), 85 on Japan's Vol. 1, 86 on its Vol. 2
+    and 88 on its Vol. 3."""
     return {"infection-jp": 85, "mutation-jp": 86}.get(DISC, 92 if LATER else 88)
 
 
 def own_menu(n):
     """This disc's own number for the engine's menu `n`, America's: Japan's
-    first two volumes have neither Voiceover (19) nor Movie Text (20), and
+    first three volumes have neither Voiceover (19) nor Movie Text (20), and
     Vol. 1 no Area Information (87) either: it says 85 for no menu (88)."""
     if not JAPAN or n <= 18:
         return n
@@ -523,13 +568,15 @@ def menu_at(inf_off):
 
 
 def unused_list():
-    """From Mutation on, the buff and debuff searches' candidate list (33
-    words): the address the first `sw $zero` of SearchBuffUnusedFellow
-    writes; None on Infection."""
+    """From Japan's Vol. 3 on (`SBUF_Buff` there), the buff and debuff
+    searches' candidate list (33 words): the address the first `sw $zero` of
+    SearchBuffUnusedFellow writes; None on Infection."""
     import struct
-    if not LATER:
+    if not AFTER_INF:
         return None
     p = program(ELF)
+    if JAPAN:
+        return p.symbol_named("SBUF_Buff").value
     start, end = span("SearchBuffUnusedFellow__4ccAIFi")
     hi = None
     for a in range(start, end, 4):

@@ -345,6 +345,14 @@ fn rule_lines_and_the_old_rows() {
     let c = rule_lines(&std::fs::read_to_string(&path).unwrap());
     assert!(c.is_on(&piney_rules::bundled::fortune_wire::MANIFEST) && c.is_on(dr));
     assert_eq!(c.on.get("old_worlds"), None, "taken out: its default");
+    // A rule's own setting: a choice's name, kept as it was written.
+    store_rules(&path, &[("rule.upgrade_hints.by".into(), Some("stats".into()))]).unwrap();
+    store_rules(&path, &[("rule.upgrade_hints.lists".into(), Some("off".into()))]).unwrap();
+    let t = std::fs::read_to_string(&path).unwrap();
+    assert!(t.contains("\nrule.upgrade_hints.by = stats\nrule.upgrade_hints.lists = off\n"), "{t}");
+    let c = rule_lines(&t);
+    assert_eq!(c.lines_since(Some(&rule_lines(""))).len(), 4, "two switches, two settings: {c:?}");
+    assert_eq!(rule_lines("rule.upgrade_hints.by = luck\n"), rule_lines(""), "not one it takes");
     assert_eq!(Settings::load(&path).unwrap().main_volume(), 8);
 }
 
@@ -464,7 +472,7 @@ fn japans_vol_1_leaves_the_four_options_it_has_not() {
 }
 
 /// Japan's Vol. 2 keeps the towns' map where America's discs keep the voice,
-/// and Vol. 3 the field's camera after it.
+/// and Vols. 3 and 4 the field's camera after it.
 #[test]
 fn japans_later_volumes_keep_two_options_at_their_own_places() {
     let kept = |volume| {
@@ -474,4 +482,5 @@ fn japans_later_volumes_keep_two_options_at_their_own_places() {
     };
     assert_eq!(kept(Volume::MutJp), [1, 0, 0, 0, 0, 0]);
     assert_eq!(kept(Volume::OutJp), [1, 0, 0, 1, 0, 0]);
+    assert_eq!(kept(Volume::QuaJp), [1, 0, 0, 1, 0, 0]);
 }

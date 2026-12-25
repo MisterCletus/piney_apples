@@ -122,6 +122,11 @@ pub(super) fn confirm(v: Volume) -> Buttons {
     v.region().pick(Buttons::CROSS, Buttons::CIRCLE)
 }
 
+/// The button that goes back there: the other one.
+pub(super) fn cancel(v: Volume) -> Buttons {
+    v.region().pick(Buttons::CIRCLE, Buttons::CROSS)
+}
+
 /// NEWGAME from the menu (Up from DATALOAD, then OK), to the desktop's
 /// setup.
 fn new_game(s: &mut Session, pad: &mut Pad) {
@@ -282,7 +287,7 @@ fn the_unplugged_pause() {
     pad.read(&Raw::default());
     let f = s.step(&pad);
     assert!(s.pause.is_none() && !held(&f, 0), "the desktop again");
-    assert!(s.game_fade.elm.iter().all(|e| e.status == 0), "the pause's fade deleted");
+    assert!(s.game_fade.elems.iter().all(|e| e.status == 0), "the pause's fade deleted");
     s.pause_flag = true;
     pad.unplugged = true;
     run(&mut s, &mut pad, 0..5, &[]);
@@ -6483,6 +6488,9 @@ mod hopeless_nothingness;
 /// Issue #58: a member's thanks for a gift on every volume.
 mod gift_thanks;
 
+/// Quarantine's Tsukasa, Subaru and Sora in the party.
+mod last_members;
+
 /// Issue #60: Mutation's Shop Keeper at marker 6 in Dun Loireag.
 mod shop_keeper;
 
@@ -6786,6 +6794,13 @@ fn outbreak_story_starts_open_their_event() {
 #[test]
 fn quarantine_story_starts_open_their_event() {
     starts_open_their_event("quarantine");
+}
+
+#[test]
+fn japans_story_starts_open_their_event() {
+    for disc in ["infection-jp", "mutation-jp", "outbreak-jp", "quarantine-jp"] {
+        starts_open_their_event(disc);
+    }
 }
 
 /// Each start point of the disc's story opens its event where it

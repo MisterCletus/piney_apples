@@ -113,7 +113,7 @@ pub struct FieldUi {
     pub cheat_hp: &'static str,
     /// `panelFlashTbl`: the panel flash's grey steps. Alike on every volume.
     pub panel_flash: &'static [u32],
-    /// `menuFaceCcsList`: per `charTbl` row; row 18 is Kite before the bracelet.
+    /// `menuFaceCcsList`: per `charTbl` row, then Kite before the bracelet.
     pub faces: &'static [MenuFace],
     /// `skillMenuTag`: the pages' tabs. Alike on every volume.
     pub skill_tags: &'static [&'static str],
@@ -335,7 +335,7 @@ pub struct FieldUi {
     pub magic_shop: &'static [&'static [i32]],
     /// `SetPlItemList`'s page table. Alike on every volume.
     pub pl_item_pages: &'static [i32],
-    /// `breederMenuStr`: the breeder's rows (from Mutation on also Flag Race and Rankings).
+    /// `breederMenuStr`: the breeder's rows (from Japan's Vol. 3 on also Flag Race and Rankings).
     pub breeder_str: &'static [&'static str],
     /// The Flag Race's rankings before the player's, three a town (MUT gcmn 0x006d8610).
     pub race_ranks: &'static [[RaceRank; 3]],

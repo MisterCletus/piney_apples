@@ -128,10 +128,10 @@ there in Desktop Mode. The save folder can only be changed in Desktop Mode.
 
 To skip the launcher and start a part straight away, give the AppImage
 (or `piney-apples`) the launch option `--start N`, with N from 1
-(Infection) to 4 (Quarantine), or `infection-jp` or `mutation-jp` for the
-Japanese Vols. 1 and 2. In Steam: the game's Properties, Launch Options,
-`--start 1`. It plays as that row's Play does and ends when the
-game ends.
+(Infection) to 4 (Quarantine), or `infection-jp`, `mutation-jp`,
+`outbreak-jp` or `quarantine-jp` for the Japanese volumes. In Steam: the game's
+Properties, Launch Options, `--start 1`. It plays as that row's Play does and
+ends when the game ends.
 
 ![Find discs in Game Mode](docs/images/launcher/deck-find-discs.png)
 
@@ -161,7 +161,7 @@ to **Clear** to take it off. See [Controls](#controls) and
 
 ## Which discs work
 
-Disc images (`.iso`) of the four North American releases, and of the first two
+Disc images (`.iso`) of the four North American releases, and of the four
 Japanese ones:
 
 | part | disc |
@@ -172,6 +172,8 @@ Japanese ones:
 | .hack//Quarantine | `SLUS_205.64` |
 | .hack//Kansen Kakudai Vol. 1 (Japan) | `SLPS_251.21` |
 | .hack//Akusei Hen'i Vol. 2 (Japan) | `SLPS_251.43` |
+| .hack//Shinshoku Osen Vol. 3 (Japan) | `SLPS_251.58` |
+| .hack//Zettai Houi Vol. 4 (Japan) | `SLPS_252.02` |
 
 The Japanese discs play in Japanese, as their own games: Circle confirms and
 Cross goes back, and the rules, menus and foes are those of each release.
@@ -184,8 +186,7 @@ Each disc you add is checked by its own data and named:
 | the launcher says | what to do |
 | --- | --- |
 | This is Mutation (SLUS_205.62). | Nothing: it is in, and the build starts. |
-| Needs Infection's disc too | Add Infection's disc as well. Mutation, Outbreak and Quarantine are made with Infection's disc beside them, so the build leaves them out until it is there. |
-| This is Shinshoku Osen, the Japanese Outbreak (SLPS_251.58), which is not supported yet. | Nothing yet: the last two Japanese volumes are being worked on. |
+| Needs Infection's disc too | Add Infection's disc as well. Mutation, Outbreak and Quarantine are made with Infection's disc beside them, so the build leaves them out until it is there. Of the Japanese volumes only Zettai Houi (Vol. 4) wants another: Shinshoku Osen (Vol. 3). |
 | This is a .hack disc of another region (SLES_...); only North American and Japanese discs work for now. | Use a North American or a Japanese disc. PAL discs are planned. |
 | This is .hack//fragment (SLPS_255.27), which is not supported yet. | Nothing yet: fragment comes later. |
 | This is not a .hack disc. | Check that you picked the right file. |
@@ -557,6 +558,12 @@ them and build on them. You do not have to patch a binary.
 - **Glows fade in fog** (the Rules page; off by default). On the PS2 a
   far-off glow, such as one of Net Slum's lamps, shows as a pale square in
   the fog; with the rule on it fades into the fog instead.
+- **Upgrade hints** (the Rules page; off by default). In the menus,
+  equipment better than what a party member wears is green, and on the
+  status page a worn piece is orange when the bag holds a better one. Its
+  options say what better means (the higher level, or the stronger stats),
+  whether the lists of everyone's items are coloured too, and whether a
+  lesser piece is marked.
 - **A viewer** (`piney-viewer`) for every scene on the discs: models,
   animations, towns as they are assembled, and any dungeon or field from
   its seed. `--anime mag2` starts on an animation by part of its name, and

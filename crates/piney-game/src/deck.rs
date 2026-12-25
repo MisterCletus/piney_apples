@@ -50,6 +50,8 @@ pub(crate) enum Pivot {
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Retry {
     pub mode: Pivot,
+    pub partial_mode: Pivot,
+    pub partial: bool,
     pub target_travel: Option<f32>,
     pub status: &'static str,
     pub strict: Option<usize>,
@@ -101,12 +103,12 @@ impl History {
         camera: Option<glam::Mat4>,
         target: Option<glam::Vec3>,
     ) -> Result<(Frame, usize, usize, usize), &'static str> {
-        let mode = self.3.retry.mode;
+        let Retry { mode, partial_mode, .. } = self.3.retry;
         let last = std::mem::replace(&mut self.4, target);
         self.3 = Motion {
             enabled: self.3.enabled,
             models: self.3.models,
-            retry: Retry { mode, ..Default::default() },
+            retry: Retry { mode, partial_mode, ..Default::default() },
             ..Default::default()
         };
         let old_camera = std::mem::replace(&mut self.1, camera);
@@ -146,6 +148,7 @@ pub(crate) struct Clock {
     pub steady: bool,
     pub motion: bool,
     pub pivot: Pivot,
+    pub partial_mode: Pivot,
     pub shadows: bool,
     pub models: bool,
     pub camera: bool,

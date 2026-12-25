@@ -28,9 +28,16 @@ pub fn extract_menu(m: &mut MenuCtrl, s: Vec<u8>) {
 
 /// From Mutation, on fields 8 and 13 a menu's row 6 (PERSONAL's Key Items)
 /// is greyed and OK on it only buzzes (sound 20) (`SystemMenu`, MUT gcmn
-/// 0x00546ec4, 0x00546f50; OUT and QUA alike). Not the OPTION list (12).
+/// 0x00546ec4, 0x00546f50; OUT and QUA alike); on Japan's Vol. 4 on field 8
+/// alone (QUAJ 0x00564434). Not the OPTION list (12).
 fn no_row_6(m: &MenuCtrl, x: &Ctx) -> bool {
-    x.texts.volume.later() && m.menu != 12 && matches!(x.world.game.field, 8 | 13)
+    let v = x.texts.volume;
+    m.menu != 12
+        && match x.world.game.field {
+            8 => v.later(),
+            13 => v.after_japan(),
+            _ => false,
+        }
 }
 
 pub fn system_menu(m: &mut MenuCtrl, x: &mut Ctx) -> Flow {
@@ -178,7 +185,7 @@ pub fn help(m: &mut MenuCtrl, x: &mut Ctx) {
     let mut a1 = i32::from(m.list().select);
     let lines = match m.menu {
         12 => {
-            // Six rows on Japan's Vols. 1 and 2, eight on the others.
+            // Six rows in Japanese, eight in English.
             a1 = a1.clamp(0, x.texts.option_help.len() as i32 - 1);
             x.texts.option_help.get(a1 as usize)
         }

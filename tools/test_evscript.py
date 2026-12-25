@@ -25,6 +25,7 @@ INF_CHARS = ("Kite", "Mia", "Orca", "Marlo", "Sanjuro", "Nuke Usagimaru", "Balmu
 JAPAN_CHARS = ("カイト", "ミア", "オルカ", "マーロー", "砂嵐三十郎", "ニューク兎丸", "バルムンク", "月長石", "ぴろし",
                "ワイズマン", "エルク", "なつめ", "レイチェル", "ガルデニア", "寺島良子", "ブラックローズ", "ミストラル",
                "ヘルバ")
+LAST_CHARS = ("司", "昴", "楚良") if volume.JAPAN else ("Tsukasa", "Subaru", "Sora")
 
 
 # Per disc: the scripts, the Execute / CheckOpen / SetCurrentOpen tables
@@ -52,6 +53,14 @@ EXPECT = {
     "mutation-jp": (187, [(0x0035BBF0, 165), (0x0035B980, 41), (0x0035B950, 12)], 0x001B54B4,
                     (1903, 12980, 1999, 1862, 0, 142, 1966, 1477),
                     (("VOICE/EVVOL2.BIN", 1296384, 211968), "VOICE/EVVOL2.BIN")),
+    # One language; the first with grunty_mail (168).
+    "outbreak-jp": (196, [(0x00377850, 169), (0x003775E0, 41), (0x003775B0, 12)], 0x001C9B70,
+                    (2033, 14216, 2142, 2164, 0, 146, 2073, 1697),
+                    (("VOICE/EVVOL3.BIN", 135168, 791584), "VOICE/EVVOL3.BIN")),
+    # One language; America's Quarantine's instructions.
+    "quarantine-jp": (206, [(0x0038DF10, 170), (0x0038DCB0, 41), (0x0038DC80, 12)], 0x001DF0D4,
+                      (2136, 14690, 2242, 2225, 0, 147, 2097, 1735),
+                      (("VOICE/EVVOL4.BIN", 249856, 295552), "VOICE/EVVOL4.BIN")),
 }
 FIRST = 100 * (volume.number() - 1) + 1
 
@@ -78,7 +87,8 @@ class TestEvScript(unittest.TestCase):
         # gaps between arrays; Infection's symbol table says the same. A
         # later disc's sidecar carries the names with Infection's sizes.
         # A later disc's sidecar names the scripts Infection has, with
-        # Infection's sizes; its new ones (19, 40, 56) have no name.
+        # Infection's sizes; its new ones (19, 40, 56) have no name, nor 34 on
+        # Japan's Vol. 4, named by its Vol. 3.
         p = self.ev.p
         unnamed = 0
         for name, (va, shorts) in self.ev.bounds.items():
@@ -89,7 +99,7 @@ class TestEvScript(unittest.TestCase):
             sym, off = at
             got = (sym.name, off) if volume.LATER else (sym.name, off, sym.size)
             self.assertEqual(got, (name, 0, 2 * shorts)[:len(got)])
-        self.assertEqual(unnamed, {"mutation": 19, "outbreak": 40, "quarantine": 56}.get(volume.DISC, 0))
+        self.assertEqual(unnamed, {"mutation": 19, "outbreak": 40, "quarantine": 56, "quarantine-jp": 34}.get(volume.DISC, 0))
 
     def test_message_counts_match_symbols(self):
         if volume.LATER:
@@ -112,10 +122,10 @@ class TestEvScript(unittest.TestCase):
         # Infection's 134 is a hole; the Japanese Vol. 1 has an instruction
         # there, and at every number to 156.
         self.assertEqual(self.ev.execute.has(134), volume.FIRST)
-        # From Mutation on opcode 99 takes an operand and 168 is a case.
-        later = volume.LATER
-        self.assertEqual(self.ev.ops.args(99), 1 if volume.FIRST else int(later))
-        self.assertEqual(self.ev.ops.args(168), 0 if later else None)
+        # From Mutation on opcode 99 takes an operand, and from Japan's
+        # Vol. 3 on 168 is a case.
+        self.assertEqual(self.ev.ops.args(99), int(volume.FIRST or volume.LATER))
+        self.assertEqual(self.ev.ops.args(168), 0 if volume.AFTER_INF else None)
 
     def test_survey(self):
         n, _tables, _default, (blocks, insns, conds, currents, unknown, kinds, msgs, waits), _ = EXPECT[volume.DISC]
@@ -163,8 +173,10 @@ class TestEvScript(unittest.TestCase):
         english, japanese = EXPECT[volume.DISC][4]
         self.assertEqual(self.ev.voice(FIRST, 1), english)
         self.assertEqual(self.ev.voice(FIRST, 1, english=False)[0], japanese)
-        # Parody Mode mutes main events; Japan's Vol. 2 has this line's anew.
-        parody = ("VOICE/EVVOL2P.BIN", 647168, 502720) if volume.DISC == "mutation-jp" else None
+        # Parody Mode mutes main events; Japan's Vols. 2 to 4 have this line's anew.
+        parody = {"mutation-jp": ("VOICE/EVVOL2P.BIN", 647168, 502720),
+                  "outbreak-jp": ("VOICE/EVVOL3P.BIN", 135168, 294592),
+                  "quarantine-jp": ("VOICE/EVVOL4P.BIN", 114688, 430240)}.get(volume.DISC)
         self.assertEqual(self.ev.voice(FIRST, 1, parody=True), parody)
 
     def test_against_game_code(self):
@@ -226,7 +238,7 @@ class TestEvScript(unittest.TestCase):
         tbl = demo.symbol_named("charTbl")
         # 21 characters from Mutation on (NewGame's count, volume.WALKERS).
         chars = JAPAN_CHARS if volume.JAPAN else INF_CHARS
-        chars += ("Tsukasa", "Subaru", "Sora") if volume.LATER else ()
+        chars += LAST_CHARS if volume.LATER else ()
         rows = volume.loop_rows(demo, "NewGame__10ccSaveDataFi", "charTbl")
         names = [demo.cstr(demo.u32(tbl.value + 92 * i)).decode("shift_jis") for i in range(rows)]
         self.assertEqual(tuple(names), chars)

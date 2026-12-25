@@ -25,7 +25,7 @@ use piney_input::Pad;
 use piney_render::Frame;
 
 use crate::area::SceneTarget;
-use crate::area::{AreaMap, Disp, EnterCx, Exit, Scene, WorldMan, kind};
+use crate::area::{AreaMap, Corruption, Disp, EnterCx, Exit, Scene, WorldMan, kind};
 use crate::camera::{CamPad, Camera, Scheme};
 use crate::carry::Carry;
 use crate::chara::body::{Body, BodyLook, TRALL};
@@ -171,6 +171,8 @@ pub struct World {
     pub(crate) targeting: talk::Targeting,
     pub(crate) talks: Vec<talk::TalkRequest>,
     pub(crate) menu_view: talk::MenuView,
+    /// `CheckMenuType() != -1` once this frame's menu task has run.
+    pub(crate) menu_open: bool,
     pub(crate) asleep: bool,
     /// The light group before the last awake frame's tasks ran (its
     /// party's draws, and what its other draws saw of the lights the later
@@ -355,6 +357,7 @@ impl World {
             targeting: talk::Targeting::default(),
             talks: Vec::new(),
             menu_view: talk::MenuView::default(),
+            menu_open: false,
             asleep: false,
             lights_before: None,
             archive,
@@ -465,14 +468,11 @@ impl World {
         // row, whose model picks the story map. A dungeon's way out
         // (ChangeArea(1, 9) from area 47) keeps the area's WORLD_MAN, so
         // the field's own number and row come in here.
+        let area_tables = piney_data::area::AreaTables::of(volume);
+        let flags = piney_data::area::AreaFlags::of(area_tables, &carry.state.save);
         let mut world_man = match scene.area {
-            kind::FIELD => carry.world_man.with_event_number(
-                piney_data::area::AreaTables::of(volume),
-                scene.field,
-                piney_data::area::flag71(&carry.state.save),
-                carry.state.save.u8(offset::CRISIS) != 0,
-            ),
-            _ => carry.world_man,
+            kind::FIELD => carry.world_man.with_event_number(area_tables, scene.field, flags),
+            _ => carry.world_man.in_dungeon(area_tables, scene.field, flags),
         };
         // WORLD_MAN::GO's defSE by the field type (a story map's too).
         let def_se = FieldDef::of(world_man.field_type).map_or(0xc000, |d| d.def_se);
@@ -509,7 +509,7 @@ impl World {
                 // (0x001a0700), else a new one. The story area is game.field.
                 match carry.maps.field.take() {
                     Some(field) => {
-                        world_man.hack = carry.world_man.hack;
+                        world_man = world_man.in_kept_field(volume, flags);
                         carry.state.main.field_rand = piney_data::dungeon::Rng::new(world_man.field_seed);
                         crate::area::map::Area::Field(field)
                     }
@@ -520,7 +520,7 @@ impl World {
                             &archive,
                             volume,
                             params,
-                            world_man.hack,
+                            Corruption::of(volume, world_man.hack, flags),
                             scene.server,
                             None,
                             &mut carry.state.main.field_rand,
@@ -552,6 +552,7 @@ impl World {
                         &world_man,
                         &scene,
                         crate::dungeon::bans_of(&carry.state.save),
+                        flags,
                         &mut carry.state.main.field_rand,
                     )?),
                 };
@@ -626,6 +627,7 @@ impl World {
             targeting: talk::Targeting::default(),
             talks: Vec::new(),
             menu_view: talk::MenuView::default(),
+            menu_open: false,
             asleep: false,
             lights_before: None,
             archive,
@@ -1231,6 +1233,11 @@ impl World {
 
     pub fn set_menu_view(&mut self, view: talk::MenuView) {
         self.menu_view = view;
+    }
+
+    /// Whether a menu is open as the camera's task asks, after the menus'.
+    pub fn set_menu_open(&mut self, open: bool) {
+        self.menu_open = open;
     }
 
     pub fn targeting(&self) -> &talk::Targeting {
@@ -1971,8 +1978,9 @@ impl World {
     }
 
     /// `StreamMenu`'s `ccThStrParty`: the party members in the slots
-    /// `flags`'s bits 0-2 name, each with its file and `charTbl` row.
-    pub fn str_party(&self, flags: i16) -> crate::chara::foe::StrParty {
+    /// `flags`'s bits 0-2 name, each with its file and `charTbl` row, over
+    /// stream `num`.
+    pub fn str_party(&self, flags: i16, num: i32) -> crate::chara::foe::StrParty {
         let c = &self.combat;
         let mut members = Vec::new();
         for k in 0..3 {
@@ -1984,7 +1992,7 @@ impl World {
                 members.push((a.ch.body.file.clone(), id));
             }
         }
-        crate::chara::foe::StrParty::new(&members)
+        crate::chara::foe::StrParty::new(&members, self.volume, num)
     }
 
     /// Data Drain's side effect on the party ([`Combat::drain_side_effect`]).
@@ -2702,7 +2710,10 @@ impl World {
             let heading = self.kite().dirc()[2];
             let wiped = self.combat.annihilated();
             let cancel = self.carry.state.save.assign_pad_cancel();
-            self.camera.main(&cpad, cancel, heading, true, wiped, &mut mode);
+            // An open menu keeps L2 from the camera, but in the saddle from
+            // America's Mutation on (`pgRideFlag`, MUT main 0x00160e38).
+            let idle = !self.menu_open || self.volume.after_japan() && self.pg_ride();
+            self.camera.main(&cpad, cancel, heading, idle, wiped, &mut mode);
             self.carry.state.save.set_u8(offset::CAMERA_MODE, mode as u8);
             // A leaver's task wakes to its exit (set by an earlier frame's
             // ccFellow::Main) and ends before its Main would run.
@@ -3407,8 +3418,8 @@ impl World {
         // last frame's picture over the view (the task outlives the boss).
         if let Some(r) = self.combat.boss.as_ref().and_then(|r| r.reflex) {
             let s = piney_desktop::draw::noiz::Sampling::reflex(r.scale, r.turn, r.abgr);
-            let view = piney_desktop::draw::noiz::EffView::sys();
-            ctx.layers.prepend(piney_battle::boss::blur::LAYER, vec![piney_render::Cmd::Prim(s.prim_in(&view))]);
+            let view = piney_desktop::draw::noiz::EffView::sys(self.volume);
+            ctx.layers.prepend(piney_battle::boss::blur::LAYER, vec![piney_render::Cmd::Prim(s.prim(&view))]);
         }
         let Some(run) = self.combat.boss.as_ref().filter(|r| !r.exit) else { return };
         let lights = &self.area.core().lights;
