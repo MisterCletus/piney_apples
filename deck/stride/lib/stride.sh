@@ -23,6 +23,14 @@ if [[ -d "$store/cache-profile/memcard/slot1" ]]; then preview="$store/cache-pro
 if [[ -d "$store/pivot-profile/memcard/slot1" ]]; then preview="$store/pivot-profile"; fi
 if [[ -d "$store/shadow-profile/memcard/slot1" ]]; then preview="$store/shadow-profile"; fi
 if [[ -d "$store/scenery-profile/memcard/slot1" ]]; then preview="$store/scenery-profile"; fi
+kit=Stride
+release='Stride 1.1'
+if [[ $method == reference || $method == return ]]; then
+    kit=Return
+    release='Return 1'
+    if [[ -d "$profile/memcard/slot1" ]]; then preview="$profile"; fi
+    profile="$store/return-profile"
+fi
 cd -- "$root"
 message() {
     printf '%s\n' "$1" >&2
@@ -100,6 +108,8 @@ fi
 args=(--game "$game" --volume 1 --renderer modern --render-scale "$scale" --deck-rate 60 --fps-cap 0 --deck-fifo --deck-original-detail --fullscreen --deck-direct --deck-camera --deck-paced --deck-snow)
 export PINEY_DECK_CACHE_MIB=1024
 case "$method" in
+    reference) args+=(--deck-pivot --deck-shadows --deck-models --deck-stride --deck-return-observe) ;;
+    return) args+=(--deck-pivot --deck-shadows --deck-models --deck-stride --deck-return) ;;
     control) args+=(--deck-pivot --deck-shadows --deck-models --deck-stride-observe) ;;
     stride) args+=(--deck-pivot --deck-shadows --deck-models --deck-stride) ;;
     *) fail "Unknown camera test." ;;
@@ -116,7 +126,7 @@ case "$mode" in
         if [[ ! -e "$profile" && ! -L "$profile" ]]; then
             stage=$(mktemp -d "$store/.stage-XXXXXX")
             card="$preview/memcard/slot1"
-            [[ -d "$card" && -r "$card" && -x "$card" ]] || fail "No readable Scenery, Shadow, Pivot, Cache, Clock or Preview card at $card. TryStride.sh runs without a save. The original profile has not changed."
+            [[ -d "$card" && -r "$card" && -x "$card" ]] || fail "No readable earlier Deck memory card at $card. The original profile has not changed."
             link=$(find -H "$card" -type l -print -quit) || fail "Could not inspect the existing card."
             [[ -z "$link" ]] || fail "Card contains symbolic links. Stopping before copying."
             mkdir "$stage/memcard"
@@ -127,7 +137,7 @@ case "$mode" in
                 printf 'rewind = false\n' > "$stage/settings.toml"
             fi
             mv -nT -- "$stage" "$profile"
-            [[ ! -e "$stage" ]] || fail "A Stride profile already exists. No progress was replaced."
+            [[ ! -e "$stage" ]] || fail "A $kit profile already exists. No progress was replaced."
             stage=''
         fi
         [[ -d "$profile/memcard/slot1" && ! -L "$profile" && ! -L "$profile/memcard" && ! -L "$profile/memcard/slot1" ]] || fail "Inspect the existing profile at $profile. It was not replaced."
@@ -139,9 +149,12 @@ esac
 run="$root/results/${private##*/}"
 mkdir "$run"
 export PINEY_REDRAW_CSV="$run/redraw.csv" PINEY_LOAD_CSV="$run/load.csv"
-printf 'Piney Deck Stride • %s at %sx. Results in %s\n' "$method" "$scale" "$run"
+printf 'Piney Deck %s • %s at %sx. Results in %s\n' "$kit" "$method" "$scale" "$run"
 if [[ "$mode" == play ]]; then
     note='Run straight at normal speed with a steady camera. See a hitch? Double-tap fast-forward, then continue at normal speed. Logging covers the first six minutes in game.'
+    if [[ $kit == Return ]]; then
+        note='Stand near a pillar or wall in a field or dungeon. Zoom out, release zoom and turn slowly in both directions. Double-tap fast-forward AFTER a hitch. Run toward distant terrain in an outdoor field. Logging covers six minutes.'
+    fi
     if [[ -t 1 ]]; then
         printf '\n%s\n\n' "$note"
         sleep 2
@@ -166,6 +179,9 @@ awk -f "$root/lib/timeline.awk" "$run/redraw.csv" > "$run/timeline.csv"
     awk -v marks="$run/markers.csv" -v windows="$run/before-taps.csv" -f "$root/lib/shadow.awk" "$run/redraw.csv"
     awk -v lamps="$run/lights.csv" -v turns="$run/turns.csv" -f "$root/lib/scenery.awk" "$run/redraw.csv"
     awk -v data="$run/stride.csv" -f "$root/lib/stride.awk" "$run/redraw.csv"
-    printf 'Build %s. Extra runtime texture budget %s MiB.\n' 'Stride 1.1 (Toyz 4e45080 + Deck changes)' "$PINEY_DECK_CACHE_MIB"
+    if [[ $kit == Return ]]; then
+        awk -v data="$run/terrain.csv" -f "$root/lib/terrain.awk" "$run/redraw.csv"
+    fi
+    printf 'Build %s. Extra runtime texture budget %s MiB.\n' "$release (Toyz 4e45080 + Deck changes)" "$PINEY_DECK_CACHE_MIB"
 } > "$run/summary.txt"
 cat "$run/summary.txt"

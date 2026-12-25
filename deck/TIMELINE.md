@@ -2,9 +2,9 @@
 
 **December 25, 2026 · US .hack//Infection · 3× render scale**
 
-[Run Stride](stride/README.md) · [Latest measurements](stride/FINDINGS.md) · [Pivot measurements](shadow/PIVOT.md) · [Earlier experiments](../DECK.md) · [Development principles](../PHILOSOPHY.md)
+[Test camera return](stride/RETURN.md) · [Run Stride](stride/README.md) · [Scenery measurements](stride/FINDINGS.md) · [Pivot measurements](shadow/PIVOT.md) · [Earlier experiments](../DECK.md) · [Development principles](../PHILOSOPHY.md)
 
-The first Deck photo showed **20 FPS and 49.2 ms** in Mac Anu. Dropping from 3× to 1× looked worse and felt about the same. The latest Pivot run had **zero missed presentation slots in normal-speed field play**, yet the tester could still see occasional judder. The photo measured Gamescope output. The traces measure the application's submissions. They answer different questions.
+The first Deck photo showed **20 FPS and 49.2 ms** in Mac Anu. Dropping from 3× to 1× looked worse and felt about the same. The Stride Control run had **zero missed presentation slots in normal-speed field play**, yet the tester could still see occasional judder. The photo measured Gamescope output. The traces measure the application's submissions. They answer different questions.
 
 ## What we kept
 
@@ -33,13 +33,21 @@ The first Deck photo showed **20 FPS and 49.2 ms** in Mac Anu. Dropping from 3×
 | Dec 24 | [PlayPivot / Strict](shadow/PIVOT.md) | Pivot felt smoother. It lost one midpoint versus seven in Strict. Pivot selected zero retries in that run. Strict identified four opportunities. | **Use Pivot as the comparison build.** Repeat the test before attributing the improvement to retries. |
 | Dec 24–25 | [PlayShadow](shadow/README.md) | Shadows followed the characters more closely at the original resolution. The marked run changed geometry in 97.6% of comparable pairs after warmup. | **Carry forward** with animated matching. |
 | Dec 25 | [Scenery / Control](stride/FINDINGS.md) | Little visible difference. All three extra scenery selections were in the opening seconds. Running showed repeated matrix rejections about every 0.5 s. | **Experimental.** Preserve the probes and isolate the running hitch. |
-| Dec 25 | [Stride / Control](stride/README.md) | Includes Toyz through 4e45080, including a shadow volume optimization. Separate root, joint and footstep dust measurements. | **Awaiting Deck comparison.** |
+| Dec 25 | [Stride / Control](stride/README.md) | Includes Toyz through 4e45080, including a shadow volume optimization. Separate root, joint and footstep dust measurements. | **Both tested.** Smoother steps and good combat reported with the Control upload. Stride used 284 eligible joint fallbacks. Visual benefit still open. |
+
+## Current experiment · December 25
+
+[Return 1](stride/RETURN.md) keeps the PlayStride movement fallback in both modes for comparison. Nine of ten marker windows involved stationary turns. Six included a large outward camera release. Neither Play run missed a normal-speed gameplay slot after warmup. Compare the original release with a brief draw-time adjustment and track which outdoor ground pieces change. The Stride 1.1 builder-specific data fix carries forward.
 
 ## What would count as a win?
 
+For Return, look for fewer abrupt zoom-outs after a pillar or wall clears. Compare distant terrain on a separate straight run. Check adjusted steps and tile changes before interpreting a tie.
+
+### Still open for Stride
+
 Repeat the same straight run. Compare the player's movement against the feet and shadow. Look for less pulsing without sliding, stretched limbs or new timing spikes. Check the number of eligible fallbacks before interpreting a tie.
 
-**Up next** — Isolate paced presentation for upstream review. Investigate lighting, abrupt camera corrections and display waits separately. Keep shadow resolution, 16:10, higher-detail characters and area preloading for later.
+**Up next** — Isolate paced presentation for upstream review. Investigate lighting and display waits separately. Keep shadow resolution, 16:10, higher-detail characters and area preloading for later.
 
 ## Future quality of life
 

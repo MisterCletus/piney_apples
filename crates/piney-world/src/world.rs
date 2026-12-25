@@ -2726,6 +2726,14 @@ impl World {
                 self.enter_place();
             }
         }
+        // Optional Deck view only. Combat, collision and the listener have
+        // already taken the stock camera. Restore it before particle updates.
+        let base = (self.camera.world_view, self.camera.world_screen);
+        let adjusted =
+            crate::deck_probe::projection(&self.camera, self.carry.scene.area, awake && drawn && !self.menu_open);
+        if let Some(m) = adjusted {
+            (self.camera.world_view, self.camera.world_screen) = m;
+        }
         let to_screen = draw::screen(&self.camera.world_screen);
         // WORLD_MAN::GO's shadow packets, the area's distant light their
         // direction (SetLightDirection, copied at GO), sysLayer's view.
@@ -2796,11 +2804,20 @@ impl World {
                 self.story_request(r);
             }
         }
+        if adjusted.is_some() {
+            (self.camera.world_view, self.camera.world_screen) = base;
+        }
         // ccThParticle (98): the smoke just started moves this frame.
         if awake {
             self.with_cast(|c, w| w.particle_task(&cpad, c));
         }
+        if let Some(m) = adjusted {
+            (self.camera.world_view, self.camera.world_screen) = m;
+        }
         self.with_fx_view(|fx, view| fx.draw_particles(view, ctx));
+        if adjusted.is_some() {
+            (self.camera.world_view, self.camera.world_screen) = base;
+        }
     }
 
     /// The effects' view of the battle (its scene, entry control, actors,

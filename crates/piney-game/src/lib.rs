@@ -505,6 +505,8 @@ impl App {
         self.volume = booted.volume;
         self.mode = booted.mode;
         self.deck.history = Default::default();
+        self.deck.previous_follow = None;
+        self.deck.display_screen = None;
         self.mode.set_hud(self.screen.hud());
         self.apply_rules();
         self.listen();
@@ -645,6 +647,8 @@ impl App {
                             renderer.render(p);
                         }
                         self.deck.history = Default::default();
+                        self.deck.previous_follow = None;
+                        self.deck.display_screen = None;
                         self.undrawn.replaced(picture);
                         // Another time line: the rewind begins again.
                         self.ring.clear();
@@ -767,6 +771,8 @@ impl App {
                     renderer.render(p);
                 }
                 self.deck.history = Default::default();
+                self.deck.previous_follow = None;
+                self.deck.display_screen = None;
                 self.undrawn.replaced(picture);
                 format!("Rewound to frame {frame}")
             }
@@ -897,15 +903,40 @@ impl App {
                 });
             }
             let begin_step = measure.then(Instant::now);
-            if self.redraw_trace.is_some() {
+            let returning = self.deck.return_mode != deck::Pivot::Off;
+            if returning {
+                // Keep this independent of the logger and its six minute limit.
+                let scene = if speed.is_none()
+                    && !self.console.open
+                    && self.quit.is_none()
+                    && self.rewinding.is_none()
+                    && steps == 1
+                    && self.deck.missed == 0
+                    && rate == 2.0
+                {
+                    self.mode.motion_scene()
+                } else {
+                    None
+                };
+                piney_world::deck_probe::begin_view(
+                    scene,
+                    self.deck.previous_follow.take(),
+                    self.deck.return_mode == deck::Pivot::Show,
+                );
+            } else if self.redraw_trace.is_some() {
                 piney_world::deck_probe::begin();
             }
             let mut frame = self.deck.history.capture(self.deck.snow, self.deck.shadows, || self.mode.step(&self.pad));
             if let (Some(t), Some(trace)) = (begin_step, &mut self.redraw_trace) {
                 trace.stages.step += t.elapsed();
             }
-            if let Some(trace) = &mut self.redraw_trace {
-                trace.stages.probe = piney_world::deck_probe::end();
+            if returning || self.redraw_trace.is_some() {
+                let probe = piney_world::deck_probe::end();
+                self.deck.previous_follow = if probe.shown_radius.is_some() { probe.follow } else { None };
+                self.deck.display_screen = probe.screen;
+                if let Some(trace) = &mut self.redraw_trace {
+                    trace.stages.probe = probe;
+                }
             }
             self.deck.detail(&mut frame);
             if let Some(renderer) = &mut self.renderer {
@@ -1022,7 +1053,11 @@ impl App {
         if self.deck.rate == Some(deck::Rate::Smooth) && !self.deck.exact && steps > 0 {
             let scene = if regular && submitted { self.mode.motion_scene() } else { None };
             let continuous = steps == 1 && self.deck.missed == 0;
-            let camera = if self.deck.camera && scene.is_some() { self.mode.motion_camera() } else { None };
+            let camera = if self.deck.camera && scene.is_some() {
+                self.deck.display_screen.or_else(|| self.mode.motion_camera())
+            } else {
+                None
+            };
             let begin = self.redraw_trace.as_ref().map(|_| Instant::now());
             self.deck.history.3.enabled = self.deck.motion;
             self.deck.history.3.models = self.deck.models;
@@ -1103,6 +1138,8 @@ impl App {
             wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(Box::new(self.display.clone())))
         });
         self.deck.history = Default::default();
+        self.deck.previous_follow = None;
+        self.deck.display_screen = None;
         let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
@@ -1310,6 +1347,8 @@ impl ApplicationHandler for App {
         self.last = Instant::now();
         self.deck.next = None;
         self.deck.history = Default::default();
+        self.deck.previous_follow = None;
+        self.deck.display_screen = None;
         window.request_redraw();
     }
 
@@ -2000,6 +2039,8 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
             "--deck-motion" => deck.motion = true,
             "--deck-shadows" => deck.shadows = true,
             "--deck-models" => deck.models = true,
+            "--deck-return" => deck.return_mode = deck::Pivot::Show,
+            "--deck-return-observe" => deck.return_mode = deck::Pivot::Observe,
             "--deck-stride" => deck.stride_mode = deck::Pivot::Show,
             "--deck-stride-observe" => deck.stride_mode = deck::Pivot::Observe,
             "--deck-pivot" => deck.pivot = deck::Pivot::Show,
@@ -2090,6 +2131,7 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
                 println!("--deck-direct: use the Deck deadline directly with --deck-rate");
                 println!("--deck-shadows: rebuild matched shadow volumes at each accepted midpoint");
                 println!("--deck-models: recover nearby animated models in world space");
+                println!("--deck-return / --deck-return-observe: ease or observe large follow camera releases");
                 println!("--deck-stride / --deck-stride-observe: move a held pose or just log the possible recovery");
                 println!("--deck-scenery / --deck-scenery-observe: show or only measure partial scenery recovery");
                 println!("--deck-pivot: retry low-match follow-camera moves with a stable target");
@@ -2691,6 +2733,10 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
     let (tuning, mouse_camera) = (settings::tuning::tuning(&run), settings::tuning::mouse(&run));
     let fast = fast::FastForward::new(fast::Config::of(&run));
     let state_controls = states::Controls::new(states::Config::of(&run));
+    if deck.return_mode != deck::Pivot::Off && (deck.pivot != deck::Pivot::Show || deck.exact) {
+        tracing::error!("Return requires --deck-pivot and smooth presentation");
+        return ExitCode::from(2);
+    }
     if deck.stride_mode != deck::Pivot::Off && (!deck.models || deck.partial_mode != deck::Pivot::Off) {
         tracing::error!("Stride requires --deck-models and runs separately from Scenery");
         return ExitCode::from(2);
