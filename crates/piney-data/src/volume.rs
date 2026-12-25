@@ -204,7 +204,7 @@ impl Volume {
 
     /// The discs the port plays. The Japanese ones join as each is finished
     /// (`plans/japanese.md`).
-    pub const PLAYED: [Volume; 5] = [Volume::Inf, Volume::Mut, Volume::Out, Volume::Qua, Volume::InfJp];
+    pub const PLAYED: [Volume; 6] = [Volume::Inf, Volume::Mut, Volume::Out, Volume::Qua, Volume::InfJp, Volume::MutJp];
 
     /// America's four, whose numbers and names the port's code uses.
     pub const AMERICAN: [Volume; 4] = Region::America.volumes();
@@ -280,6 +280,12 @@ impl Volume {
     /// America's Infection rewrote is in its first form there alone.
     pub fn first(self) -> bool {
         self.revision() == Revision::InfJp
+    }
+
+    /// Japan's first two volumes, the programs older than America's
+    /// Infection: where that one changed a rule, both have the older one.
+    pub fn early(self) -> bool {
+        self.revision() < Revision::Inf
     }
 
     /// The disc of the same region with this game.
