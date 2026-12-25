@@ -40,3 +40,9 @@ The first Deck photo showed **20 FPS and 49.2 ms** in Mac Anu. Dropping from 3×
 Repeat the same straight run. Compare the player's movement against the feet and shadow. Look for less pulsing without sliding, stretched limbs or new timing spikes. Check the number of eligible fallbacks before interpreting a tie.
 
 **Up next** — Isolate paced presentation for upstream review. Investigate lighting, abrupt camera corrections and display waits separately. Keep shadow resolution, 16:10, higher-detail characters and area preloading for later.
+
+## Future quality of life
+
+**In-game message log · proposed December 25, 2026.** Add a player-accessible **Log** menu inspired by Final Fantasy XIV’s chat history. Let players scroll back through messages, dialogue, chat bubbles and system notices in the order they appeared, with a simulated in-world timestamp and the speaker or source when available. Include brief text that disappears before the player can finish reading it.
+
+Decide later how the clock behaves during fast-forward and whether history carries across play sessions. This is a separate idea for after the frame-pacing work.
