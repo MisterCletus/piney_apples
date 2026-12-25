@@ -34,3 +34,10 @@ __pycache__/
 /deck/shadow/lib/piney-build
 /deck/shadow/lib/piney-game
 /deck/shadow/piney-apples-data/
+
+# Private Deck Stride output, local tools and game data.
+/deck/stride/results/
+/deck/stride/private/
+/deck/stride/lib/piney-build
+/deck/stride/lib/piney-game
+/deck/stride/piney-apples-data/

@@ -314,6 +314,7 @@ pub(super) fn midpoint_with_snow(
     // Try the same two immutable frames with only the travel limit lifted.
     // The observation mode pays for the same work but discards its output.
     let mut candidate = super::Motion {
+        stride: super::Stride { mode: stats.stride.mode, ..Default::default() },
         enabled: stats.enabled,
         // A partial retry must leave skinned draws on the same path as the
         // accepted original, where scenery was unavailable above 350 units.
@@ -349,6 +350,59 @@ pub(super) fn midpoint_with_snow(
     candidate.retry = stats.retry;
     *stats = candidate;
     result
+}
+
+// Keep the current authored pose intact. Move all nodes as one group by
+// the change from the current model transform to the accepted halfway root.
+// Reject bad endpoints, ambiguous actors, jumps and unsafe camera changes.
+fn held_nodes(
+    last: &ModelDraw,
+    now: &ModelDraw,
+    root: &Mat4,
+    old: &Frame,
+    new: &Frame,
+    cameras: Option<(glam::Mat4, glam::Mat4)>,
+) -> Option<Vec<Mat4>> {
+    let pair = cameras?;
+    if !std::ptr::eq(last, recover_skin(now, old, new, pair)?) {
+        return None;
+    }
+    let mat = |n: &Mat4| glam::Mat4::from_cols_array_2d(n).as_dmat4();
+    let delta = mat(root) * mat(&now.to_screen).inverse();
+    if !delta.is_finite() {
+        return None;
+    }
+    last.nodes
+        .iter()
+        .zip(&now.nodes)
+        .map(|(a, b)| {
+            let moved = (delta * mat(b)).as_mat4();
+            let da = mat(a).determinant();
+            let db = mat(b).determinant();
+            let dm = f64::from(moved.determinant());
+            if !moved.is_finite()
+                || ![da, db, dm].iter().all(|d| d.is_finite() && *d != 0. && d.signum() == db.signum())
+            {
+                return None;
+            }
+            Some(moved.to_cols_array_2d())
+        })
+        .collect()
+}
+
+fn joint_reason(a: &Mat4, b: &Mat4) -> &'static str {
+    let a = glam::Mat4::from_cols_array_2d(a);
+    let b = glam::Mat4::from_cols_array_2d(b);
+    let (p, q) = (a.determinant(), b.determinant());
+    if !a.is_finite() || !b.is_finite() || !p.is_finite() || !q.is_finite() {
+        "nonfinite"
+    } else if p == 0. || q == 0. {
+        "singular"
+    } else if p.signum() != q.signum() {
+        "flipped"
+    } else {
+        "midpoint"
+    }
 }
 
 fn sample(
@@ -407,13 +461,45 @@ fn sample(
         let Some(screen) = between(&last.to_screen, &m.to_screen) else {
             stats.invalid += 1;
             stats.skin_invalid += skinned;
+            stats.stride.root += skinned;
             continue;
         };
-        let Some(nodes) = last.nodes.iter().zip(&m.nodes).map(|(a, b)| between(a, b)).collect::<Option<Vec<_>>>()
-        else {
-            stats.invalid += 1;
-            stats.skin_invalid += skinned;
-            continue;
+        let nodes = last
+            .nodes
+            .iter()
+            .zip(&m.nodes)
+            .enumerate()
+            .map(|(i, (a, b))| between(a, b).ok_or(i))
+            .collect::<Result<Vec<_>, _>>();
+        let nodes = match nodes {
+            Ok(nodes) => nodes,
+            Err(i) => {
+                let s = &mut stats.stride;
+                s.joints += 1;
+                let reason = joint_reason(&last.nodes[i], &m.nodes[i]);
+                if s.node.is_none() {
+                    s.node = Some(i);
+                    s.model = Some(m.model);
+                    s.reason = reason;
+                }
+                if s.mode != super::Pivot::Off
+                    && reason == "midpoint"
+                    && (scenery.is_some() || cameras.is_some_and(|(a, b)| a == b))
+                    && let Some(held) = held_nodes(last, m, &screen, old, new, cameras)
+                {
+                    s.eligible += 1;
+                    if s.mode == super::Pivot::Show {
+                        s.applied += 1;
+                        m.nodes = held;
+                        m.to_screen = screen;
+                    }
+                }
+                // Keep the original rejection in the normal counters. A held
+                // pose must never promote a low-match frame or bypass Pivot.
+                stats.invalid += 1;
+                stats.skin_invalid += skinned;
+                continue;
+            }
         };
         stats.skinned_matched += skinned;
         stats.rescued += usize::from(rescued);
@@ -595,6 +681,48 @@ mod tests {
             m.nodes[0][3][3] = 0.;
         }
         assert_eq!(run(&old, &bad), (false, 0));
+    }
+
+    #[test]
+    fn stride_only_moves_an_intact_pose_on_an_existing_midpoint() {
+        use super::super::{Motion, Pivot, Stride};
+        use glam::{Mat4 as M, Vec3};
+        let cam = piney_world::draw::screen(&piney_world::camera::VIEW_SCREEN);
+        let actor = |x, angle| {
+            let mut cmd = draw(25, 0.);
+            let Cmd::Model(m) = &mut cmd else { unreachable!() };
+            let root = cam * M::from_translation(Vec3::new(x, 0., 500.));
+            m.to_screen = root.to_cols_array_2d();
+            m.nodes = vec![m.to_screen, (root * M::from_rotation_z(angle)).to_cols_array_2d()];
+            cmd
+        };
+        let run = |old: &Frame, new: &Frame, mode| {
+            let mut stats =
+                Motion { models: true, stride: Stride { mode, ..Default::default() }, ..Default::default() };
+            let r = midpoint_with_snow(old, new, Some((cam, cam)), &Default::default(), &mut stats);
+            (r.map(|v| v.0), stats.stride)
+        };
+        let old = scene(vec![draw(2, 0.), actor(0., 0.)]);
+        let new = scene(vec![draw(2, 3.), actor(10., 2.)]);
+        let (control, o) = run(&old, &new, Pivot::Observe);
+        assert_eq!(control, run(&old, &new, Pivot::Off).0);
+        assert_eq!((o.node, o.eligible, o.applied), (Some(1), 1, 0));
+        let (r, t) = run(&old, &new, Pivot::Show);
+        assert_eq!(t.applied, 1);
+        let Cmd::Model(m) = &r.unwrap().cmds[1] else { unreachable!() };
+        let Cmd::Model(want) = actor(5., 2.) else { unreachable!() };
+        for (a, b) in m.nodes.iter().zip(want.nodes.iter()) {
+            assert!(M::from_cols_array_2d(a).abs_diff_eq(M::from_cols_array_2d(b), 0.05));
+        }
+        assert_eq!(new, scene(vec![draw(2, 3.), actor(10., 2.)]));
+        let lone = scene(vec![actor(0., 0.)]);
+        assert!(run(&lone, &scene(vec![actor(10., 2.)]), Pivot::Show).0.is_err());
+        let mut bad = new.clone();
+        if let Cmd::Model(m) = &mut bad.cmds[1] {
+            m.nodes[1] = [[0.; 4]; 4];
+        }
+        assert_eq!(run(&old, &bad, Pivot::Show).1.eligible, 0);
+        assert_eq!(run(&old, &scene(vec![draw(2, 3.), actor(10., 2.), actor(20., 2.)]), Pivot::Show).1.eligible, 0);
     }
 
     fn follow_scene(camera: glam::Mat4, count: u32) -> Frame {

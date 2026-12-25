@@ -1031,6 +1031,7 @@ impl App {
             } else {
                 None
             };
+            self.deck.history.3.stride.mode = self.deck.stride_mode;
             self.deck.history.3.retry.mode = self.deck.pivot;
             self.deck.history.3.retry.partial_mode = self.deck.partial_mode;
             let mut result = self.deck.history.advance(scene, continuous, self.undrawn.pair(), camera, target);
@@ -1999,6 +2000,8 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
             "--deck-motion" => deck.motion = true,
             "--deck-shadows" => deck.shadows = true,
             "--deck-models" => deck.models = true,
+            "--deck-stride" => deck.stride_mode = deck::Pivot::Show,
+            "--deck-stride-observe" => deck.stride_mode = deck::Pivot::Observe,
             "--deck-pivot" => deck.pivot = deck::Pivot::Show,
             "--deck-scenery" => deck.partial_mode = deck::Pivot::Show,
             "--deck-scenery-observe" => deck.partial_mode = deck::Pivot::Observe,
@@ -2087,6 +2090,7 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
                 println!("--deck-direct: use the Deck deadline directly with --deck-rate");
                 println!("--deck-shadows: rebuild matched shadow volumes at each accepted midpoint");
                 println!("--deck-models: recover nearby animated models in world space");
+                println!("--deck-stride / --deck-stride-observe: move a held pose or just log the possible recovery");
                 println!("--deck-scenery / --deck-scenery-observe: show or only measure partial scenery recovery");
                 println!("--deck-pivot: retry low-match follow-camera moves with a stable target");
                 println!("--deck-observe: measure the same retry but retain the original decision");
@@ -2687,6 +2691,10 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
     let (tuning, mouse_camera) = (settings::tuning::tuning(&run), settings::tuning::mouse(&run));
     let fast = fast::FastForward::new(fast::Config::of(&run));
     let state_controls = states::Controls::new(states::Config::of(&run));
+    if deck.stride_mode != deck::Pivot::Off && (!deck.models || deck.partial_mode != deck::Pivot::Off) {
+        tracing::error!("Stride requires --deck-models and runs separately from Scenery");
+        return ExitCode::from(2);
+    }
     if deck.partial_mode != deck::Pivot::Off && deck.pivot != deck::Pivot::Show {
         tracing::error!("Scenery comparison requires --deck-pivot");
         return ExitCode::from(2);

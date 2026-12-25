@@ -2,6 +2,9 @@
 use std::cell::Cell;
 #[derive(Default, Clone, Copy)]
 pub struct Probe {
+    pub player_steps: u32,
+    pub player_dust: u32,
+    pub other_dust: u32,
     pub camera: u32,
     pub line: bool,
     pub sphere: bool,
@@ -22,6 +25,18 @@ pub fn begin() {
 pub fn end() -> Probe {
     STEP.take().unwrap_or_default()
 }
+/// Record a running footstep effect request after the effect system ran.
+/// A successful allocation may still be outside the camera view.
+pub fn dust(player: bool, made: bool) {
+    observe(|p| {
+        if player {
+            p.player_steps += 1;
+            p.player_dust += u32::from(made);
+        } else {
+            p.other_dust += u32::from(made);
+        }
+    });
+}
 pub(crate) fn observe(f: impl FnOnce(&mut Probe)) {
     if let Some(mut p) = STEP.get() {
         f(&mut p);
@@ -37,7 +52,11 @@ mod tests {
         begin();
         observe(|p| p.holds += 1);
         observe(|p| p.pattern = Some(0));
+        dust(true, false);
+        dust(true, true);
+        dust(false, true);
         let p = end();
+        assert_eq!((p.player_steps, p.player_dust, p.other_dust), (2, 1, 1));
         assert!(!p.line && p.holds == 1 && p.pattern == Some(0));
         assert!(end().pattern.is_none());
     }

@@ -61,7 +61,20 @@ pub(crate) struct Retry {
 }
 
 #[derive(Clone, Copy, Default)]
+pub(crate) struct Stride {
+    pub mode: Pivot,
+    pub root: usize,
+    pub joints: usize,
+    pub model: Option<u32>,
+    pub node: Option<usize>,
+    pub reason: &'static str,
+    pub eligible: usize,
+    pub applied: usize,
+}
+
+#[derive(Clone, Copy, Default)]
 pub(crate) struct Motion {
+    pub stride: Stride,
     pub enabled: bool,
     pub models: bool,
     pub rescued: usize,
@@ -106,6 +119,7 @@ impl History {
         let Retry { mode, partial_mode, .. } = self.3.retry;
         let last = std::mem::replace(&mut self.4, target);
         self.3 = Motion {
+            stride: Stride { mode: self.3.stride.mode, ..Default::default() },
             enabled: self.3.enabled,
             models: self.3.models,
             retry: Retry { mode, partial_mode, ..Default::default() },
@@ -148,6 +162,7 @@ pub(crate) struct Clock {
     pub steady: bool,
     pub motion: bool,
     pub pivot: Pivot,
+    pub stride_mode: Pivot,
     pub partial_mode: Pivot,
     pub shadows: bool,
     pub models: bool,

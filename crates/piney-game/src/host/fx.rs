@@ -663,7 +663,8 @@ fn start(fx: &mut Effects, h: &mut BattleHost, members: &[(i32, usize)], s: &Sho
             if let Some(a) = h.w.cast.get(*k)
                 && let Some(feet) = a.ch.feet()
             {
-                fx.paw_smoke(h, feet, a.ch.dirc[2], *speed);
+                let made = fx.paw_smoke(h, feet, a.ch.dirc[2], *speed);
+                piney_world::deck_probe::dust(matches!(s, Show::Kite(..)), made);
             }
         }
         Show::Member(m, fellow::Out::Rule(e)) => event(fx, h, Some(*m), e),
@@ -885,7 +886,8 @@ fn cast_start(fx: &mut Effects, h: &mut BattleHost, o: &piney_world::world::cast
                     fx.remove_trap(h, pos, 103, 121);
                 }
                 NpcEvent::Pc(PcEvent::Step { feet: Some(feet), dirc_z, speed, .. }) => {
-                    fx.paw_smoke(h, feet, dirc_z, speed);
+                    let made = fx.paw_smoke(h, feet, dirc_z, speed);
+                    piney_world::deck_probe::dust(false, made);
                 }
                 _ => {}
             }
