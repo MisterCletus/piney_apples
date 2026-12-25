@@ -79,6 +79,52 @@ fn nearest<'a>(target: &ModelDraw, frame: &'a Frame) -> Option<(usize, &'a Model
     result
 }
 
+/// A close camera can move an actor across the screen in one tick.
+/// For a missed skinned draw, require a unique compatible model in
+/// *both* frames, a short world-space root step and a nearby first bone.
+/// Never steal a match from another instance of the same outfit.
+fn recover_skin<'a>(
+    m: &ModelDraw,
+    old: &'a Frame,
+    new: &Frame,
+    cameras: (glam::Mat4, glam::Mat4),
+) -> Option<&'a ModelDraw> {
+    if m.nodes.is_empty() || !m.morph.is_empty() {
+        return None;
+    }
+    fn only<'a>(frame: &'a Frame, m: &ModelDraw) -> Option<&'a ModelDraw> {
+        let mut it = frame.cmds.iter().filter_map(|c| match c {
+            Cmd::Model(d) if compatible(d, m) => Some(d.as_ref()),
+            _ => None,
+        });
+        let result = it.next()?;
+        it.next().is_none().then_some(result)
+    }
+    only(new, m)?;
+    let last = only(old, m)?;
+    if !last.morph.is_empty() || last.tex_swaps != m.tex_swaps || last.clut_swaps != m.clut_swaps {
+        return None;
+    }
+    let a = cameras.0.as_dmat4().inverse();
+    let b = cameras.1.as_dmat4().inverse();
+    let origin = |inv: glam::DMat4, t: &Mat4| {
+        let v = glam::DVec4::from_array(t[3].map(f64::from));
+        if v.w <= 0.001 {
+            return None;
+        }
+        let u = inv * v;
+        (u.is_finite() && (u.w - 1.).abs() < 0.01).then_some(u.truncate() / u.w)
+    };
+    for (prev, next, bound) in [(&last.to_screen, &m.to_screen, 64.), (&last.nodes[0], &m.nodes[0], 96.)] {
+        let x = origin(a, prev)?;
+        let y = origin(b, next)?;
+        if x.distance(y) > bound {
+            return None;
+        }
+    }
+    Some(last)
+}
+
 /// Compare model placements after undoing the two real field cameras.
 /// A town object can stay still while its projected origin moves very far
 /// (especially for geometry spanning the eye plane). Do not guess a previous
@@ -259,6 +305,7 @@ pub(super) fn midpoint_with_snow(
     // The observation mode pays for the same work but discards its output.
     let mut candidate = super::Motion {
         enabled: stats.enabled,
+        models: stats.models,
         travel: stats.travel,
         turn_mdeg: stats.turn_mdeg,
         ..Default::default()
@@ -305,18 +352,33 @@ fn sample(
         let skinned = usize::from(!m.nodes.is_empty());
         stats.skinned += skinned;
         let placed = scenery.and_then(|s| s.previous(m, old));
+        let mut rescued = false;
         let last = if let Some(last) = placed {
             last
         } else {
-            let Some((_, last)) = nearest(m, old) else {
-                stats.unmatched += 1;
-                continue;
-            };
-            if nearest(last, new).is_none_or(|(i, _)| i != idx) {
-                stats.ambiguous += 1;
+            let projected = nearest(m, old);
+            if let Some((_, last)) = projected
+                && nearest(last, new).is_some_and(|(i, _)| i == idx)
+            {
+                last
+            } else if stats.models
+                && skinned != 0
+                && scenery.is_some()
+                && let Some(pair) = cameras
+                && let Some(last) = recover_skin(m, old, new, pair)
+            {
+                rescued = true;
+                last
+            } else {
+                if projected.is_none() {
+                    stats.unmatched += 1;
+                    stats.skin_missing += skinned;
+                } else {
+                    stats.ambiguous += 1;
+                    stats.skin_ambiguous += skinned;
+                }
                 continue;
             }
-            last
         };
         if m.to_screen == last.to_screen && m.nodes == last.nodes {
             matched += 1;
@@ -325,14 +387,17 @@ fn sample(
         }
         let Some(screen) = between(&last.to_screen, &m.to_screen) else {
             stats.invalid += 1;
+            stats.skin_invalid += skinned;
             continue;
         };
         let Some(nodes) = last.nodes.iter().zip(&m.nodes).map(|(a, b)| between(a, b)).collect::<Option<Vec<_>>>()
         else {
             stats.invalid += 1;
+            stats.skin_invalid += skinned;
             continue;
         };
         stats.skinned_matched += skinned;
+        stats.rescued += usize::from(rescued);
         m.to_screen = screen;
         // Never infer a transform for a newly appeared, moving, ambiguous
         // or skinned model. Keep the reference path on every failed guard.
@@ -351,7 +416,7 @@ fn sample(
         locked += usize::from(placed.is_some());
     }
     // The scene still has to match. Weather can move while the player and
-    // camera stand still. Never change HUD, shadows or unrelated effects.
+    // camera stand still. Shadow reconstruction runs separately on accepted poses.
     stats.matched = matched;
     stats.locked = locked;
     if total == 0 {
@@ -480,6 +545,37 @@ mod tests {
         assert!(Scenery::new(&old, (a, M::ZERO)).is_none());
         assert!(Scenery::new(&old, (a, a * M::from_rotation_y(1.0))).is_none());
         assert!(Scenery::new(&old, (a, a * M::from_translation(Vec3::X * 1000.0))).is_none());
+    }
+
+    #[test]
+    fn skin_recovery_requires_unique_close_anchors() {
+        use glam::{Mat4 as M, Vec3};
+        let p = piney_world::draw::screen(&piney_world::camera::VIEW_SCREEN);
+        let b = p * M::from_translation(Vec3::X * 170.);
+        let actor = |cam: M, x: f32| {
+            let mut cmd = draw(1, 0.);
+            let Cmd::Model(m) = &mut cmd else { unreachable!() };
+            m.to_screen = (cam * M::from_translation(Vec3::new(x, 0., 150.))).to_cols_array_2d();
+            m.nodes[0] = m.to_screen;
+            cmd
+        };
+        let old = scene(vec![actor(p, 0.)]);
+        let new = scene(vec![actor(b, 10.)]);
+        assert!(midpoint(&old, &new, Some((p, b))).is_none());
+        let run = |a: &Frame, c: &Frame| {
+            let mut stats = super::super::Motion { models: true, ..Default::default() };
+            let out = midpoint_with_snow(a, c, Some((p, b)), &Default::default(), &mut stats);
+            (out.is_ok(), stats.rescued)
+        };
+        assert_eq!(run(&old, &new), (true, 1));
+        assert_eq!(run(&old, &scene(vec![actor(b, 110.)])), (false, 0));
+        assert_eq!(run(&old, &scene(vec![actor(b, 10.), actor(b, 15.)])), (false, 0));
+        assert_eq!(run(&scene(vec![actor(p, 0.), actor(p, 1.)]), &new), (false, 0));
+        let mut bad = new;
+        if let Cmd::Model(m) = &mut bad.cmds[0] {
+            m.nodes[0][3][3] = 0.;
+        }
+        assert_eq!(run(&old, &bad), (false, 0));
     }
 
     fn follow_scene(camera: glam::Mat4, count: u32) -> Frame {

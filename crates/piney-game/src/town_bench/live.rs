@@ -1,5 +1,5 @@
 //! Optional window measurements for the Deck. No fences, per-frame I/O,
-//! screen contents, pad input or player data. Resolve after six minutes or on exit.
+//! screen contents or general input log. Count fast-forward presses only. Resolve after six minutes or on exit.
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::time::{Duration, Instant};
@@ -18,6 +18,8 @@ pub(crate) struct Stages {
     pub context: &'static str,
     pub decision: &'static str,
     pub snow: usize,
+    pub ff_presses: u32,
+    pub ff_toggle: bool,
     pub motion: crate::deck::Motion,
     upload: piney_render::canvas::UploadStats,
     npcs: Option<usize>,
@@ -143,8 +145,8 @@ impl Trace {
     }
 
     pub(crate) fn mark_draw(&mut self, renderer: &mut dyn piney_render::Renderer, frame: &piney_render::Frame) {
-        // Both the midpoint and the exact pose use the latest game's
-        // shadow packets. Compare their geometry, never the final image.
+        // Compare the shadow packets actually submitted, including rebuilt
+        // volumes on intermediate poses. This cannot measure final scanout.
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut hash = DefaultHasher::new();
         let mut count = 0;
@@ -250,7 +252,7 @@ impl Drop for Trace {
 fn write(out: &mut impl Write, rows: &[Row]) -> std::io::Result<()> {
     writeln!(
         out,
-        "start_us,interval_us,outside_redraw_us,game_steps,tick_draw_us,acquire_us,present_us,total_us,pose,models_interpolated,missed_slots,rigid_matches,handoff_wait_us,ready_us,finish_interval_us,canvas_gpu_us,model_draws,draws_with_nodes,snow_interpolated,speed,context,decision,step_us,interpolate_us,render_us,feedback_us,tick_cpu_us,slot_late_us,snow_visible,models_matched,arc_models,camera_turn_mdeg,camera_travel,npc_count,nearest_npc_xy,player_travel,no_partner,nonmutual,invalid_matrix,node_candidates,node_matched,shadow_passes,shadow_tris,shadow_width,shadow_height,shadow_changed,upload_hits,reserve_hits,reserve_saved_bytes,upload_new,upload_bytes,file_new,file_bytes,upload_expired,bypassed,evicted,budget_bytes,reserve_charged,reserve_payload,reserve_entries,upload_us,file_us,texture_bytes,ccs_bytes,pipelines,vertices,follow_target_step,retry_status,strict_matched,retry_matched,retry_static,retry_us"
+        "start_us,interval_us,outside_redraw_us,game_steps,tick_draw_us,acquire_us,present_us,total_us,pose,models_interpolated,missed_slots,rigid_matches,handoff_wait_us,ready_us,finish_interval_us,canvas_gpu_us,model_draws,draws_with_nodes,snow_interpolated,speed,context,decision,step_us,interpolate_us,render_us,feedback_us,tick_cpu_us,slot_late_us,snow_visible,models_matched,arc_models,camera_turn_mdeg,camera_travel,npc_count,nearest_npc_xy,player_travel,no_partner,nonmutual,invalid_matrix,node_candidates,node_matched,shadow_passes,shadow_tris,shadow_width,shadow_height,shadow_changed,upload_hits,reserve_hits,reserve_saved_bytes,upload_new,upload_bytes,file_new,file_bytes,upload_expired,bypassed,evicted,budget_bytes,reserve_charged,reserve_payload,reserve_entries,upload_us,file_us,texture_bytes,ccs_bytes,pipelines,vertices,follow_target_step,retry_status,strict_matched,retry_matched,retry_static,retry_us,ff_presses,ff_mode,skin_recovered,skin_no_partner,skin_nonmutual,skin_invalid,shadow_casts,shadow_rebuilt,shadow_static,shadow_missing_or_duplicate,shadow_rejected,shadow_changed_passes,shadow_unpaired,shadow_us"
     )?;
     let mut previous: Option<&Row> = None;
     for r in rows {
@@ -362,6 +364,32 @@ fn write(out: &mut impl Write, rows: &[Row]) -> std::io::Result<()> {
         col!(attempt.candidate);
         col!(attempt.locked);
         col!(attempt.micros);
+        let h = m.shadow;
+        let mode = if s.ff_presses == 0 {
+            ""
+        } else if s.ff_toggle {
+            "toggle"
+        } else {
+            "hold"
+        };
+        write!(
+            out,
+            ",{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+            s.ff_presses,
+            mode,
+            m.rescued,
+            m.skin_missing,
+            m.skin_ambiguous,
+            m.skin_invalid,
+            h.casts,
+            h.rebuilt,
+            h.unchanged,
+            h.ambiguous,
+            h.rejected,
+            h.changed_passes,
+            h.unpaired,
+            m.shadow_us
+        )?;
         writeln!(out)?;
         previous = Some(r);
     }
@@ -392,7 +420,14 @@ mod tests {
                 missed: 0,
             },
             Row {
-                stages: Stages { speed: "3x", context: "field", decision: "fast", ..Default::default() },
+                stages: Stages {
+                    ff_presses: 1,
+                    ff_toggle: true,
+                    speed: "3x",
+                    context: "field",
+                    decision: "fast",
+                    ..Default::default()
+                },
                 at: d(16680),
                 wait: d(0),
                 ready: None,
@@ -410,7 +445,8 @@ mod tests {
         let mut csv = Vec::new();
         write(&mut csv, &rows).unwrap();
         let csv = String::from_utf8(csv).unwrap();
-        assert!(csv.lines().all(|row| row.split(',').count() == 72));
+        assert!(csv.lines().last().unwrap().contains(",1,toggle,"));
+        assert!(csv.lines().all(|row| row.split(',').count() == 86));
         let csv =
             csv.lines().map(|line| line.split(',').take(33).collect::<Vec<_>>().join(",") + "\n").collect::<String>();
         assert!(csv.ends_with("0,,,1,4000,300,40,4340,intermediate,4,0,2,0,4320,,1324,8,3,7,1x,field,midpoint,0,0,0,0,0,0,8,0,0,0,0\n16680,16680,12340,0,3,,,9,repeat,0,2,0,0,,,,,,0,3x,field,fast,0,0,0,0,0,0,0,0,0,0,0\n"));

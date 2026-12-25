@@ -816,7 +816,14 @@ impl App {
             // Fast-forward's key and button: the port's, taken out of the
             // game's pad before it or the pad log sees them.
             let key_down = self.fast.config.key.is_some_and(|k| self.keyboard.holds(k));
-            self.fast.see(key_down, &mut live);
+            let pressed = self.fast.see(key_down, &mut live);
+            if pressed
+                && measure
+                && let Some(trace) = &mut self.redraw_trace
+            {
+                trace.stages.ff_presses += 1;
+                trace.stages.ff_toggle = self.fast.config.how == fast::How::Toggle;
+            }
             // The save states' keys and button: the same, and between two
             // frames, so a state is the game as the last frame left it.
             let keys = self.state_controls.config.keys().map(|k| k.is_some_and(|k| self.keyboard.holds(k)));
@@ -890,11 +897,7 @@ impl App {
                 });
             }
             let begin_step = measure.then(Instant::now);
-            let mut frame = if self.deck.snow {
-                self.deck.history.capture_snow(|| self.mode.step(&self.pad))
-            } else {
-                self.mode.step(&self.pad)
-            };
+            let mut frame = self.deck.history.capture(self.deck.snow, self.deck.shadows, || self.mode.step(&self.pad));
             if let (Some(t), Some(trace)) = (begin_step, &mut self.redraw_trace) {
                 trace.stages.step += t.elapsed();
             }
@@ -1003,13 +1006,6 @@ impl App {
     /// to feedback effects, state saves, and the next tick. On a late tick
     /// discard the extra pose, never a simulation step.
     fn draw_window(&mut self, steps: u32, submitted: bool, regular: bool) {
-        if self.undrawn.pending()
-            && !self.deck.wait_for_field
-            && let (Some(trace), Some(renderer), Some(frame)) =
-                (&mut self.redraw_trace, &mut self.renderer, self.undrawn.latest())
-        {
-            trace.mark_draw(renderer.as_mut(), frame);
-        }
         self.deck.output = if self.undrawn.pending() {
             deck::Output::Original
         } else if steps > 0 {
@@ -1023,13 +1019,22 @@ impl App {
             let camera = if self.deck.camera && scene.is_some() { self.mode.motion_camera() } else { None };
             let begin = self.redraw_trace.as_ref().map(|_| Instant::now());
             self.deck.history.3.enabled = self.deck.motion;
+            self.deck.history.3.models = self.deck.models;
             let target = if camera.is_some() && self.deck.pivot != deck::Pivot::Off {
                 self.mode.deck_follow_target()
             } else {
                 None
             };
             self.deck.history.3.retry.mode = self.deck.pivot;
-            let result = self.deck.history.advance(scene, continuous, self.undrawn.pair(), camera, target);
+            let mut result = self.deck.history.advance(scene, continuous, self.undrawn.pair(), camera, target);
+            if self.deck.shadows
+                && let Ok((mid, ..)) = &mut result
+                && let Some((old, _)) = self.undrawn.pair()
+            {
+                let started = Instant::now();
+                self.deck.history.3.shadow = self.deck.history.5.apply(old, mid);
+                self.deck.history.3.shadow_us = started.elapsed().as_micros() as u64;
+            }
             if let (Some(t), Some(trace)) = (begin, &mut self.redraw_trace) {
                 trace.stages.interpolate = t.elapsed();
                 trace.stages.motion = self.deck.history.3;
@@ -1044,6 +1049,11 @@ impl App {
             if let Ok((mid, n, rigid, flakes)) = result
                 && let Some(renderer) = &mut self.renderer
             {
+                if !self.deck.wait_for_field
+                    && let Some(trace) = &mut self.redraw_trace
+                {
+                    trace.mark_draw(renderer.as_mut(), &mid);
+                }
                 let begin = self.redraw_trace.as_ref().map(|_| Instant::now());
                 renderer.set_overlay(None);
                 renderer.render(&mid);
@@ -1053,6 +1063,13 @@ impl App {
                 self.deck.output = deck::Output::Intermediate(n, rigid, flakes);
                 return;
             }
+        }
+        if self.undrawn.pending()
+            && !self.deck.wait_for_field
+            && let (Some(trace), Some(renderer), Some(frame)) =
+                (&mut self.redraw_trace, &mut self.renderer, self.undrawn.latest())
+        {
+            trace.mark_draw(renderer.as_mut(), frame);
         }
         let begin = self.redraw_trace.as_ref().filter(|_| self.undrawn.pending()).map(|_| Instant::now());
         self.draw();
@@ -1974,6 +1991,8 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
             "--deck-snow" => deck.snow = true,
             "--deck-steady" => deck.steady = true,
             "--deck-motion" => deck.motion = true,
+            "--deck-shadows" => deck.shadows = true,
+            "--deck-models" => deck.models = true,
             "--deck-pivot" => deck.pivot = deck::Pivot::Show,
             "--deck-observe" => deck.pivot = deck::Pivot::Observe,
             "--deck-exact" => deck.exact = true,
@@ -2058,6 +2077,8 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
                 println!("--deck-original-detail: let Modern honor the original model choices in play");
                 println!("--deck-paced: align the handoff after GPU submission with --deck-direct --deck-fifo");
                 println!("--deck-direct: use the Deck deadline directly with --deck-rate");
+                println!("--deck-shadows: rebuild matched shadow volumes at each accepted midpoint");
+                println!("--deck-models: recover nearby animated models in world space");
                 println!("--deck-pivot: retry low-match follow-camera moves with a stable target");
                 println!("--deck-observe: measure the same retry but retain the original decision");
                 println!("--deck-motion: sample short field camera turns on their arc for matched scenery");
@@ -2657,6 +2678,10 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
     let (tuning, mouse_camera) = (settings::tuning::tuning(&run), settings::tuning::mouse(&run));
     let fast = fast::FastForward::new(fast::Config::of(&run));
     let state_controls = states::Controls::new(states::Config::of(&run));
+    if (deck.shadows || deck.models) && deck.pivot != deck::Pivot::Show {
+        tracing::error!("--deck-shadows and --deck-models require --deck-pivot");
+        return ExitCode::from(2);
+    }
     if deck.pivot != deck::Pivot::Off && !(deck.motion && deck.camera && deck.rate == Some(deck::Rate::Smooth)) {
         tracing::error!("the camera trial requires --deck-camera --deck-motion --deck-rate 60");
         return ExitCode::from(2);
