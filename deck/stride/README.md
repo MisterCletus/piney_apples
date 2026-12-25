@@ -1,6 +1,8 @@
-# Stride 1 · running hitch comparison
+# Stride 1.1 · running hitch comparison
 
 [Progress timeline](../TIMELINE.md) · [Previous findings](FINDINGS.md) · [Test route and save handling](START-HERE.txt)
+
+**Startup fix for the Infection stream format error.** Older data and the new generator both report data 37 and pack 2. The generated stream table gained fields. The launcher now treats an older cache as source material only, regenerating and verifying a separate copy keyed by the bundled builder’s SHA-256. An explicit PINEY_GAME_DIR takes priority as the rebuild source. Keep the previous cache and memory cards. The game and builder binaries are unchanged.
 
 The first question is whether the hitch tracks the model moving forward, the animation advancing, or a footstep particle. This fork keeps the normal game clock, authored poses, event notes, sounds, lighting, dust and collision logic. The 60 Hz renderer only changes an intermediate picture.
 

@@ -16,7 +16,7 @@ fi
 data=${XDG_DATA_HOME:-"$HOME/.local/share"}
 store="$data/piney-deck-clock"
 profile="$store/stride-profile"
-cache="$store/game-v37"
+legacy="$store/game-v37"
 preview="$data/piney-deck-preview"
 if [[ -d "$store/profile/memcard/slot1" ]]; then preview="$store/profile"; fi
 if [[ -d "$store/cache-profile/memcard/slot1" ]]; then preview="$store/cache-profile"; fi
@@ -67,20 +67,33 @@ cleanup() {
     if [[ -n "$stage" && "$stage" == "$store"/.stage-* && -d "$stage" ]]; then rm -rf -- "$stage"; fi
 }
 trap cleanup EXIT
+# Two incompatible stream table layouts both report data 37 / pack 2.
+# A cache belongs to the generator that wrote it. Earlier data may supply
+# the original disc files but must pass through this builder before play.
+executable "$builder"
+builder_id=$(sha256sum < "$builder") || fail "Could not identify piney-build."
+builder_id=${builder_id%% *}
+[[ "$builder_id" =~ ^[0-9a-f]{64}$ ]] || fail "Unexpected builder identifier."
+cache="$store/stride-v37-$builder_id"
+source_ok() {
+    [[ -f "$1/infection.disc" && -r "$1/infection.disc" && -f "$1/chunks.pak" && -r "$1/chunks.pak" ]]
+}
 if ready "$cache"; then
     game="$cache"
-elif ! ready "$game"; then
-    [[ ! -e "$cache" && ! -L "$cache" ]] || fail "Incomplete Clock cache at $cache. Move it aside before retrying. Your original install is untouched."
-    [[ -r "$game/infection.disc" && -r "$game/chunks.pak" ]] || fail "Place PineyDeckStride beside piney-apples-data or set PINEY_GAME_DIR to the folder containing infection.disc and chunks.pak."
-    executable "$builder"
+else
+    [[ ! -e "$cache" && ! -L "$cache" ]] || fail "Incomplete Stride data at $cache. No files were replaced."
+    if [[ -z ${PINEY_GAME_DIR:-} ]] && source_ok "$legacy"; then
+        game="$legacy"
+    fi
+    source_ok "$game" || fail "No readable Infection source. Set PINEY_GAME_DIR to the folder containing infection.disc and chunks.pak."
     stage=$(mktemp -d "$store/.stage-XXXXXX")
-    printf 'First launch only. Building and verifying a separate Infection copy. This can take several minutes.\n'
+    printf 'First launch only. Rebuilding and verifying a separate Stride copy from your Infection data. This can take several minutes.\n'
     if ! "$builder" --out "$stage" "$game/infection.disc" 2>&1 | tee "$private/builder.log"; then
         fail "Could not prepare version 37. Check free space and $private/builder.log. The original files have not been changed."
     fi
     ready "$stage" || fail "Builder did not produce a complete version 37 copy. See $private/builder.log."
     mv -nT -- "$stage" "$cache"
-    [[ ! -e "$stage" ]] || fail "Clock data already exists. Close any other session and try again."
+    [[ ! -e "$stage" ]] || fail "Stride data already exists. Close any other session and try again."
     stage=''
     game="$cache"
 fi
@@ -153,6 +166,6 @@ awk -f "$root/lib/timeline.awk" "$run/redraw.csv" > "$run/timeline.csv"
     awk -v marks="$run/markers.csv" -v windows="$run/before-taps.csv" -f "$root/lib/shadow.awk" "$run/redraw.csv"
     awk -v lamps="$run/lights.csv" -v turns="$run/turns.csv" -f "$root/lib/scenery.awk" "$run/redraw.csv"
     awk -v data="$run/stride.csv" -f "$root/lib/stride.awk" "$run/redraw.csv"
-    printf 'Build %s. Extra runtime texture budget %s MiB.\n' 'Stride 1 (Toyz 4e45080 + Deck changes)' "$PINEY_DECK_CACHE_MIB"
+    printf 'Build %s. Extra runtime texture budget %s MiB.\n' 'Stride 1.1 (Toyz 4e45080 + Deck changes)' "$PINEY_DECK_CACHE_MIB"
 } > "$run/summary.txt"
 cat "$run/summary.txt"

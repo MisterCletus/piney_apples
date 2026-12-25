@@ -1,8 +1,11 @@
-Piney Deck • Stride 1
+Piney Deck • Stride 1.1
 Steam Deck / Linux x86-64 • US Infection • 60 Hz display • 3× render scale
 
-Extract the whole PineyDeckStride folder next to piney-apples-data.
-The shared Clock v37 cache also works. In Dolphin, open PineyDeckStride,
+Extract PineyDeckStrideFix beside the old PineyDeckStride folder.
+Keep the old Clock cache and saves. The first launch regenerates Stride's
+tables from your cached Infection files or the original installation.
+Allow space for another copy and a few minutes for verification. Both
+launchers reuse this new copy. In Dolphin, open PineyDeckStrideFix,
 right-click an empty spot and choose Open Terminal Here.
 
 Run one command at a time. Quit the game normally between runs.
