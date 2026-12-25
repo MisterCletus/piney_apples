@@ -1023,7 +1023,13 @@ impl App {
             let camera = if self.deck.camera && scene.is_some() { self.mode.motion_camera() } else { None };
             let begin = self.redraw_trace.as_ref().map(|_| Instant::now());
             self.deck.history.3.enabled = self.deck.motion;
-            let result = self.deck.history.advance(scene, continuous, self.undrawn.pair(), camera);
+            let target = if camera.is_some() && self.deck.pivot != deck::Pivot::Off {
+                self.mode.deck_follow_target()
+            } else {
+                None
+            };
+            self.deck.history.3.retry.mode = self.deck.pivot;
+            let result = self.deck.history.advance(scene, continuous, self.undrawn.pair(), camera, target);
             if let (Some(t), Some(trace)) = (begin, &mut self.redraw_trace) {
                 trace.stages.interpolate = t.elapsed();
                 trace.stages.motion = self.deck.history.3;
@@ -1968,6 +1974,8 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
             "--deck-snow" => deck.snow = true,
             "--deck-steady" => deck.steady = true,
             "--deck-motion" => deck.motion = true,
+            "--deck-pivot" => deck.pivot = deck::Pivot::Show,
+            "--deck-observe" => deck.pivot = deck::Pivot::Observe,
             "--deck-exact" => deck.exact = true,
             "--trace-field" => deck.wait_for_field = true,
             "--town-bench" | "--probe-check" => {
@@ -2050,6 +2058,8 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
                 println!("--deck-original-detail: let Modern honor the original model choices in play");
                 println!("--deck-paced: align the handoff after GPU submission with --deck-direct --deck-fifo");
                 println!("--deck-direct: use the Deck deadline directly with --deck-rate");
+                println!("--deck-pivot: retry low-match follow-camera moves with a stable target");
+                println!("--deck-observe: measure the same retry but retain the original decision");
                 println!("--deck-motion: sample short field camera turns on their arc for matched scenery");
                 println!("--deck-steady: keep fixed-speed fast-forward and recovery on paced deadlines");
                 println!("--deck-snow: render supported field flakes between eligible game poses");
@@ -2647,6 +2657,10 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
     let (tuning, mouse_camera) = (settings::tuning::tuning(&run), settings::tuning::mouse(&run));
     let fast = fast::FastForward::new(fast::Config::of(&run));
     let state_controls = states::Controls::new(states::Config::of(&run));
+    if deck.pivot != deck::Pivot::Off && !(deck.motion && deck.camera && deck.rate == Some(deck::Rate::Smooth)) {
+        tracing::error!("the camera trial requires --deck-camera --deck-motion --deck-rate 60");
+        return ExitCode::from(2);
+    }
     if deck.steady && !deck.paced {
         tracing::error!("--deck-steady requires --deck-paced");
         return ExitCode::from(2);

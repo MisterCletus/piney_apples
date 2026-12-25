@@ -309,6 +309,11 @@ pub trait Mode {
         None
     }
 
+    /// Present only for the ordinary field follow camera. No input is sampled.
+    fn deck_follow_target(&self) -> Option<glam::Vec3> {
+        None
+    }
+
     /// Optional telemetry: player position for displacement only, number of
     /// display-enabled NPCs, nearest horizontal distance in world units.
     fn deck_nearby(&self) -> Option<([f32; 2], usize, Option<u32>)> {

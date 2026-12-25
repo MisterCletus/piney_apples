@@ -29,17 +29,38 @@ impl Output {
 }
 
 #[derive(Default)]
-pub(crate) struct History(Option<Scene>, Option<glam::Mat4>, snow::Frames, pub Motion);
+pub(crate) struct History(Option<Scene>, Option<glam::Mat4>, snow::Frames, pub Motion, Option<glam::Vec3>);
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Pivot {
+    #[default]
+    Off,
+    Observe,
+    Show,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Retry {
+    pub mode: Pivot,
+    pub target_travel: Option<f32>,
+    pub status: &'static str,
+    pub strict: Option<usize>,
+    pub candidate: Option<usize>,
+    pub locked: Option<usize>,
+    pub micros: Option<u64>,
+}
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Motion {
     pub enabled: bool,
+    pub retry: Retry,
     pub unmatched: usize,
     pub ambiguous: usize,
     pub invalid: usize,
     pub skinned: usize,
     pub skinned_matched: usize,
     pub matched: usize,
+    pub locked: usize,
     pub curved: usize,
     pub turn_mdeg: u32,
     pub travel: u32,
@@ -62,8 +83,11 @@ impl History {
         continuous: bool,
         pair: Option<(&Frame, &Frame)>,
         camera: Option<glam::Mat4>,
+        target: Option<glam::Vec3>,
     ) -> Result<(Frame, usize, usize, usize), &'static str> {
-        self.3 = Motion { enabled: self.3.enabled, ..Default::default() };
+        let mode = self.3.retry.mode;
+        let last = std::mem::replace(&mut self.4, target);
+        self.3 = Motion { enabled: self.3.enabled, retry: Retry { mode, ..Default::default() }, ..Default::default() };
         let old_camera = std::mem::replace(&mut self.1, camera);
         let previous = std::mem::replace(&mut self.0, scene);
         if !continuous {
@@ -76,6 +100,7 @@ impl History {
             return Err("new_scene");
         }
         let (old, new) = pair.ok_or("no_pair")?;
+        self.3.retry.target_travel = last.zip(target).map(|(a, b)| a.distance(b)).filter(|d| d.is_finite());
         pose::midpoint_with_snow(old, new, old_camera.zip(camera), &self.2, &mut self.3)
     }
 }
@@ -99,6 +124,7 @@ pub(crate) struct Clock {
     pub paced: bool,
     pub steady: bool,
     pub motion: bool,
+    pub pivot: Pivot,
     pub camera: bool,
     pub snow: bool,
     pub exact: bool,

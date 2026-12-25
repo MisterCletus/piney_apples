@@ -789,20 +789,34 @@ impl Mode for Session {
         Some(piney_world::draw::screen(&a.world().camera().world_screen))
     }
 
+    fn deck_follow_target(&self) -> Option<glam::Vec3> {
+        use piney_world::camera::{CamId, kind};
+        let Stage::Area(a) = &self.stage else { return None };
+        let camera = a.world().camera();
+        let active = camera.list.active();
+        if camera.list.id() != CamId::Field || active.kind != kind::FOLLOW || camera.puppet_show {
+            return None;
+        }
+        let [x, y, z, _] = active.view.map(f32::from_bits);
+        let target = glam::Vec3::new(x, y, z);
+        target.is_finite().then_some(target)
+    }
+
     fn deck_nearby(&self) -> Option<([f32; 2], usize, Option<u32>)> {
         let Stage::Area(a) = &self.stage else { return None };
         let w = a.world();
-        let [x, _, z, _] = w.kite().pos().map(f32::from_bits);
+        // The world is Z-up. Ground distance uses X and Y.
+        let [x, y, _, _] = w.kite().pos().map(f32::from_bits);
         let mut count = 0;
         let mut closest = f32::INFINITY;
         if let Some(npcs) = w.cast().npcs() {
             for n in npcs.iter().filter(|n| n.core().entry.disp_sw) {
-                let [nx, _, nz, _] = n.core().ch.pos.map(f32::from_bits);
+                let [nx, ny, _, _] = n.core().ch.pos.map(f32::from_bits);
                 count += 1;
-                closest = closest.min((nx - x).powi(2) + (nz - z).powi(2));
+                closest = closest.min((nx - x).powi(2) + (ny - y).powi(2));
             }
         }
-        Some(([x, z], count, closest.is_finite().then(|| closest.sqrt().round() as u32)))
+        Some(([x, y], count, closest.is_finite().then(|| closest.sqrt().round() as u32)))
     }
 
     fn motion_context(&self) -> Result<crate::deck::Scene, &'static str> {

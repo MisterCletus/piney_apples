@@ -96,8 +96,18 @@ fn world(inv: glam::DMat4, m: &ModelDraw) -> glam::DMat4 {
     inv * glam::Mat4::from_cols_array_2d(&m.to_screen).as_dmat4()
 }
 
+const STRICT_TRAVEL: f64 = 350.0;
+// The field boom extends to 1950 units. A wall can retract almost all
+// of it without a cut. Permit that only if the tracked point stays close.
+const FOLLOW_TRAVEL: f64 = 2048.0;
+const TARGET_STEP: f32 = 100.0;
+
 impl Scenery {
     fn new(frame: &Frame, cameras: (glam::Mat4, glam::Mat4)) -> Option<Self> {
+        Self::bounded(frame, cameras, STRICT_TRAVEL)
+    }
+
+    fn bounded(frame: &Frame, cameras: (glam::Mat4, glam::Mat4), limit: f64) -> Option<Self> {
         let (a, b) = (cameras.0.as_dmat4(), cameras.1.as_dmat4());
         if a == b || !a.is_finite() || !b.is_finite() || a.determinant() == 0.0 || b.determinant() == 0.0 {
             return None;
@@ -108,7 +118,7 @@ impl Scenery {
         let direction = |m: glam::DMat4| m.row(3).truncate().normalize_or_zero();
         let eye = |m: glam::DMat4| m.z_axis.truncate() / m.z_axis.w;
         let travel = eye(ia).distance(eye(ib));
-        if !travel.is_finite() || travel > 350.0 || direction(a).dot(direction(b)) < 0.98 {
+        if !travel.is_finite() || travel > limit || direction(a).dot(direction(b)) < 0.98 {
             return None;
         }
         let old = frame
@@ -203,7 +213,9 @@ pub(super) fn midpoint_with_snow(
     if old.reads_previous() || new.reads_previous() {
         return Err("feedback");
     }
+    use super::Pivot;
     let scenery = cameras.and_then(|c| Scenery::new(old, c));
+    let mut travel = 0.0;
     if let Some((a, b)) = cameras
         && a != b
     {
@@ -214,8 +226,73 @@ pub(super) fn midpoint_with_snow(
         };
         let (a, b) = (a.as_dmat4(), b.as_dmat4());
         stats.turn_mdeg = (dir(a).dot(dir(b)).clamp(-1.0, 1.0).acos().to_degrees() * 1000.0).round() as u32;
-        stats.travel = eye(a).distance(eye(b)).round() as u32;
+        travel = eye(a).distance(eye(b));
+        stats.travel = travel.round() as u32;
     }
+    let strict = sample(old, new, cameras, snow, stats, scenery.as_ref());
+    if stats.retry.mode == Pivot::Off || !matches!(strict, Err("low_match")) {
+        return strict;
+    }
+    stats.retry.strict = Some(stats.matched);
+    let Some(pair) = cameras else {
+        stats.retry.status = "no_camera";
+        return strict;
+    };
+    if !travel.is_finite() || travel <= STRICT_TRAVEL || travel > FOLLOW_TRAVEL {
+        stats.retry.status = "travel";
+        return strict;
+    }
+    let Some(delta) = stats.retry.target_travel else {
+        stats.retry.status = "not_follow";
+        return strict;
+    };
+    if !delta.is_finite() || delta > TARGET_STEP {
+        stats.retry.status = "target_jump";
+        return strict;
+    }
+    let started = std::time::Instant::now();
+    let Some(wider) = Scenery::bounded(old, pair, FOLLOW_TRAVEL) else {
+        stats.retry.status = "angle_or_matrix";
+        return strict;
+    };
+    // Try the same two immutable frames with only the travel limit lifted.
+    // The observation mode pays for the same work but discards its output.
+    let mut candidate = super::Motion {
+        enabled: stats.enabled,
+        travel: stats.travel,
+        turn_mdeg: stats.turn_mdeg,
+        ..Default::default()
+    };
+    let result = sample(old, new, cameras, snow, &mut candidate, Some(&wider));
+    stats.retry.micros = Some(started.elapsed().as_micros() as u64);
+    stats.retry.candidate = Some(candidate.matched);
+    stats.retry.locked = Some(candidate.locked);
+    if let Err(reason) = &result {
+        stats.retry.status = reason;
+        return strict;
+    }
+    if candidate.locked < 2 {
+        stats.retry.status = "few_static";
+        return strict;
+    }
+    if stats.retry.mode == Pivot::Observe {
+        stats.retry.status = "would_show";
+        return strict;
+    }
+    stats.retry.status = "shown";
+    candidate.retry = stats.retry;
+    *stats = candidate;
+    result
+}
+
+fn sample(
+    old: &Frame,
+    new: &Frame,
+    cameras: Option<(glam::Mat4, glam::Mat4)>,
+    snow: &super::snow::Frames,
+    stats: &mut super::Motion,
+    scenery: Option<&Scenery>,
+) -> Result<(Frame, usize, usize, usize), &'static str> {
     let half = if stats.enabled && scenery.is_some() { cameras.and_then(half_camera) } else { None };
     let mut locked = 0;
     let mut mid = new.clone();
@@ -227,7 +304,7 @@ pub(super) fn midpoint_with_snow(
         total += 1;
         let skinned = usize::from(!m.nodes.is_empty());
         stats.skinned += skinned;
-        let placed = scenery.as_ref().and_then(|s| s.previous(m, old));
+        let placed = scenery.and_then(|s| s.previous(m, old));
         let last = if let Some(last) = placed {
             last
         } else {
@@ -276,6 +353,7 @@ pub(super) fn midpoint_with_snow(
     // The scene still has to match. Weather can move while the player and
     // camera stand still. Never change HUD, shadows or unrelated effects.
     stats.matched = matched;
+    stats.locked = locked;
     if total == 0 {
         return Err("no_models");
     }
@@ -404,6 +482,79 @@ mod tests {
         assert!(Scenery::new(&old, (a, a * M::from_translation(Vec3::X * 1000.0))).is_none());
     }
 
+    fn follow_scene(camera: glam::Mat4, count: u32) -> Frame {
+        scene(
+            (0..count)
+                .map(|id| {
+                    let mut cmd = draw(id, 0.0);
+                    let Cmd::Model(m) = &mut cmd else { unreachable!() };
+                    m.nodes.clear();
+                    m.to_screen = (camera * glam::Mat4::from_translation(glam::Vec3::new(id as f32 * 5., 0., 150.)))
+                        .to_cols_array_2d();
+                    cmd
+                })
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn follow_retry_is_paired_and_render_only() {
+        use super::super::{Motion, Pivot, Retry};
+        use glam::{Mat4 as M, Vec3};
+        let p = piney_world::draw::screen(&piney_world::camera::VIEW_SCREEN);
+        let b = p * M::from_translation(Vec3::X * 600.);
+        let old = follow_scene(p, 4);
+        let new = follow_scene(b, 4);
+        for mode in [Pivot::Off, Pivot::Observe, Pivot::Show] {
+            let mut stats = Motion {
+                enabled: true,
+                retry: Retry { mode, target_travel: Some(5.), ..Default::default() },
+                ..Default::default()
+            };
+            let res = midpoint_with_snow(&old, &new, Some((p, b)), &Default::default(), &mut stats);
+            assert_eq!(res.is_ok(), mode == Pivot::Show);
+            if mode != Pivot::Off {
+                assert_eq!(stats.retry.strict, Some(0));
+                assert_eq!(stats.retry.candidate, Some(4));
+                assert_eq!(stats.retry.locked, Some(4));
+                assert_eq!(stats.retry.status, if mode == Pivot::Show { "shown" } else { "would_show" });
+            }
+            assert_eq!(new, follow_scene(b, 4));
+            assert_eq!(old, follow_scene(p, 4));
+        }
+    }
+
+    #[test]
+    fn retry_keeps_cuts_and_small_matches_out() {
+        use super::super::{Motion, Pivot, Retry};
+        use glam::{Mat4 as M, Vec3};
+        let p = piney_world::draw::screen(&piney_world::camera::VIEW_SCREEN);
+        for (travel, angle, target, count, why) in [
+            (600., 0., None, 4, "not_follow"),
+            (600., 0., Some(101.), 4, "target_jump"),
+            (600., 0., Some(0.), 1, "few_static"),
+            (600., 0.4, Some(0.), 4, "angle_or_matrix"),
+            (2400., 0., Some(0.), 4, "travel"),
+            (200., 0., Some(0.), 4, ""),
+        ] {
+            let b = p * M::from_rotation_y(angle) * M::from_translation(Vec3::X * travel);
+            let mut stats = Motion {
+                enabled: true,
+                retry: Retry { mode: Pivot::Show, target_travel: target, ..Default::default() },
+                ..Default::default()
+            };
+            let res = midpoint_with_snow(
+                &follow_scene(p, count),
+                &follow_scene(b, count),
+                Some((p, b)),
+                &Default::default(),
+                &mut stats,
+            );
+            assert_eq!(stats.retry.status, why);
+            assert_eq!(res.is_ok(), why.is_empty());
+        }
+    }
+
     #[test]
     fn camera_halfway_keeps_the_pivot_and_only_moves_confirmed_scenery() {
         use glam::{Mat4 as M, Vec3};
@@ -458,7 +609,7 @@ mod tests {
         for tick in 0..30 {
             let source = scene(vec![draw(1, tick as f32 * 2.0)]);
             queue.stepped(source.clone(), None, |_, _| unreachable!());
-            if let Ok((mid, count, _, _)) = h.advance(key, true, queue.pair(), None) {
+            if let Ok((mid, count, _, _)) = h.advance(key, true, queue.pair(), None, None) {
                 assert_eq!(count, 1);
                 assert_eq!(mid, scene(vec![draw(1, tick as f32 * 2.0 - 1.0)]));
                 poses.push(mid);
@@ -474,9 +625,9 @@ mod tests {
             assert_eq!(*pose, scene(vec![draw(1, i as f32)]));
         }
         queue.stepped(scene(vec![draw(1, 62.0)]), None, |_, _| unreachable!());
-        assert!(h.advance(Some([1; 6]), true, queue.pair(), None).is_err());
-        assert!(h.advance(Some([1; 6]), false, queue.pair(), None).is_err());
-        assert!(h.advance(None, true, queue.pair(), None).is_err());
+        assert!(h.advance(Some([1; 6]), true, queue.pair(), None, None).is_err());
+        assert!(h.advance(Some([1; 6]), false, queue.pair(), None, None).is_err());
+        assert!(h.advance(None, true, queue.pair(), None, None).is_err());
     }
     #[test]
     fn fast_forward_is_opt_in_by_keyboard_in_the_trial_profile() {
