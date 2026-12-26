@@ -260,6 +260,10 @@ pub(super) fn midpoint_with_snow(
         return Err("feedback");
     }
     use super::Pivot;
+    // After Frame::widen, model matrices include a translation in screen
+    // space. Apply the same offset to both reference projections.
+    let shift = margin(new);
+    let cameras = cameras.map(|(a, b)| (shift * a, shift * b));
     let scenery = cameras.and_then(|c| Scenery::new(old, c));
     let mut travel = 0.0;
     if let Some((a, b)) = cameras
@@ -405,6 +409,9 @@ fn joint_reason(a: &Mat4, b: &Mat4) -> &'static str {
     }
 }
 
+fn margin(frame: &Frame) -> glam::Mat4 {
+    glam::Mat4::from_translation(glam::Vec3::X * f32::from(frame.width.saturating_sub(piney_render::SCREEN_WIDTH) / 2))
+}
 fn sample(
     old: &Frame,
     new: &Frame,
@@ -413,7 +420,15 @@ fn sample(
     stats: &mut super::Motion,
     scenery: Option<&Scenery>,
 ) -> Result<(Frame, usize, usize, usize), &'static str> {
-    let half = if stats.enabled && scenery.is_some() { cameras.and_then(half_camera) } else { None };
+    let half = if stats.enabled && scenery.is_some() {
+        cameras.and_then(|(a, b)| {
+            let shift = margin(new);
+            let inv = shift.inverse();
+            half_camera((inv * a, inv * b)).map(|m| shift.as_dmat4() * m * inv.as_dmat4())
+        })
+    } else {
+        None
+    };
     let mut locked = 0;
     let mut mid = new.clone();
     let mut changed = 0;
@@ -866,6 +881,15 @@ mod tests {
         let Cmd::Model(mid) = &frame.cmds[0] else { unreachable!() };
         assert_eq!((stats.matched, stats.curved), (1, 1));
         assert!(screen(M::from_cols_array_2d(&mid.to_screen), point).distance(screen(turn(0.04), point)) < 0.01);
+        let (mut left, mut right) = (building(a), building(b));
+        left.widen(51);
+        right.widen(51);
+        let mut stats = super::super::Motion { enabled: true, ..Default::default() };
+        let (wide, ..) = midpoint_with_snow(&left, &right, Some((a, b)), &Default::default(), &mut stats).unwrap();
+        let Cmd::Model(mid) = &wide.cmds[0] else { unreachable!() };
+        assert_eq!((stats.matched, stats.curved), (1, 1));
+        let expected = screen(turn(0.04), point) + glam::Vec2::X * 51.;
+        assert!(screen(M::from_cols_array_2d(&mid.to_screen), point).distance(expected) < 0.02);
         assert!(half_camera((a, turn(1.0))).is_none());
         assert!(half_camera((a, b * M::from_scale(Vec3::splat(1.25)))).is_none());
     }

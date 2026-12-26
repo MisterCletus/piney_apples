@@ -111,6 +111,9 @@ pub struct Session {
     /// Not the game's: the HUD's size ([`Mode::set_hud`]), handed to the
     /// field UI every frame.
     hud: crate::mode::Hud,
+    /// Not the game's: the frame is The World's own, shown with its margins
+    /// ([`crate::mode::Hud::margin`]); a held one's stays as it was.
+    wide: bool,
     /// Not the game's: the rules' switches and settings ([`Mode::set_rules`]),
     /// handed to the stage's save state every frame.
     rules: piney_rules::Config,
@@ -306,6 +309,7 @@ impl Session {
             god: false,
             codex: None,
             hud: crate::mode::Hud::default(),
+            wide: false,
             rules: piney_rules::Config::default(),
             looks: piney_render::Looks::default(),
             looks_asked: None,
@@ -480,9 +484,7 @@ impl Session {
         self.sys_frames = self.sys_frames.wrapping_add(1);
         match &mut self.stage {
             Stage::Area(a) => {
-                let ui = a.ui_mut();
-                ui.hud_scale = self.hud.scale;
-                ui.minimap_scale = self.hud.minimap;
+                a.set_hud(self.hud);
                 a.set_sys_frames(self.sys_frames);
             }
             Stage::Desktop(d) => d.set_sys_frames(self.sys_frames),
@@ -670,6 +672,9 @@ impl Session {
         // unseen: a door's ChangeBlock has already put Kite in the next
         // block, the church's nave).
         let mut frame = frame;
+        if self.leaving.is_none() {
+            self.wide = matches!(&self.stage, Stage::Area(a) if a.own_frame());
+        }
         if let Some(k) = self.leaving {
             let held = self.shown.get_or_insert_with(|| frame.clone());
             frame = held.clone();
@@ -734,7 +739,10 @@ impl Mode for Session {
     /// (nothing collected when no one does).
     fn step(&mut self, pad: &Pad) -> Frame {
         let listening = self.listeners.listen();
-        let frame = self.frame(pad);
+        let mut frame = self.frame(pad);
+        if self.wide {
+            frame.widen(self.hud.margin);
+        }
         let raised = listening.finish();
         self.tell(&raised);
         frame
@@ -801,6 +809,24 @@ impl Mode for Session {
         target.is_finite().then_some(target)
     }
 
+    fn deck_movement(&self) -> Option<crate::town_bench::live::Movement> {
+        let Stage::Area(a) = &self.stage else { return None };
+        let mut m = crate::town_bench::live::Movement::default();
+        if let Some(npcs) = a.world().cast().npcs() {
+            for (i, n) in npcs.iter().take(m.npcs.len()).enumerate() {
+                if n.core().entry.disp_sw {
+                    let [x, y, _, _] = n.core().ch.pos.map(f32::from_bits);
+                    m.npcs[i] = Some([x, y]);
+                }
+            }
+        }
+        for (i, b) in a.ui().ctrl.chat.slots.iter().enumerate() {
+            if b.cf > 0 {
+                m.chat[i] = Some((b.who, b.scope[0], b.scope[1]));
+            }
+        }
+        Some(m)
+    }
     fn deck_nearby(&self) -> Option<([f32; 2], usize, Option<u32>)> {
         let Stage::Area(a) = &self.stage else { return None };
         let w = a.world();

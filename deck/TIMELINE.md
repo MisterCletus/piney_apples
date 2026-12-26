@@ -2,19 +2,21 @@
 
 **December 25, 2026 · US .hack//Infection · 3× render scale**
 
-[Test camera return](stride/RETURN.md) · [Run Stride](stride/README.md) · [Scenery measurements](stride/FINDINGS.md) · [Pivot measurements](shadow/PIVOT.md) · [Earlier experiments](../DECK.md) · [Development principles](../PHILOSOPHY.md)
+[Run Orbit](orbit/START-HERE.txt) · [Orbit test notes](orbit/README.md) · [Test camera return](stride/RETURN.md) · [Run Stride](stride/README.md) · [Scenery measurements](stride/FINDINGS.md) · [Pivot measurements](shadow/PIVOT.md) · [Earlier experiments](../DECK.md) · [Development principles](../PHILOSOPHY.md)
 
 The first Deck photo showed **20 FPS and 49.2 ms** in Mac Anu. Dropping from 3× to 1× looked worse and felt about the same. The Stride Control run had **zero missed presentation slots in normal-speed field play**, yet the tester could still see occasional judder. The photo measured Gamescope output. The traces measure the application's submissions. They answer different questions.
 
 ## What we kept
 
-| Current status | What that means in the two Stride kit Play launchers |
+| Current status | What that means in the two Orbit kit Play launchers |
 |---|---|
 | **Shared since Paced** | Toyz’s Modern renderer at 3× by default, original district detail, FIFO, guarded in-between poses and a timed handoff to the display. The game keeps its own simulation rate. |
 | **Shared since Clock** | Camera arcs for matched scenery, steady deadlines through fixed-speed fast-forward and recovery, and interpolation for supported snow. |
 | **Shared for comparison** | The 1 GiB extra texture cache limit and Pivot camera retry are on in both. Their individual benefits are still under study. |
 | **Shared since Scenery** | Shadow reconstruction and animated-model recovery are on in both modes. Keep fast-forward markers from Shadow and light and camera measurements from Scenery. |
-| **New in Stride** | Both record root and joint rejections plus running dust. Only PlayStride moves a held skeleton when a blend fails safely. Both leave the partial scenery retry off. |
+| **Shared since Return** | Both use Stride’s guarded held-pose fallback and keep the partial scenery retry off. |
+| **Shared in Orbit** | Both use camera recovery outdoors and in dungeons. They record up to 15 minutes unless launched with `NoLog`. Both accept `Wide` for the upstream wide view. |
+| **Experiment** | Only PlayOrbit eases town pullbacks and interpolates matched dungeon glow packets. PlayControl measures glow candidates while keeping Return behavior. |
 
 “Shared” applies to the current Deck comparison kit. Older shortcuts preserve earlier choices. A regular upstream launch does not enable these experiments.
 
@@ -34,20 +36,18 @@ The first Deck photo showed **20 FPS and 49.2 ms** in Mac Anu. Dropping from 3×
 | Dec 24–25 | [PlayShadow](shadow/README.md) | Shadows followed the characters more closely at the original resolution. The marked run changed geometry in 97.6% of comparable pairs after warmup. | **Carry forward** with animated matching. |
 | Dec 25 | [Scenery / Control](stride/FINDINGS.md) | Little visible difference. All three extra scenery selections were in the opening seconds. Running showed repeated matrix rejections about every 0.5 s. | **Experimental.** Preserve the probes and isolate the running hitch. |
 | Dec 25 | [Stride / Control](stride/README.md) | Includes Toyz through 4e45080, including a shadow volume optimization. Separate root, joint and footstep dust measurements. | **Both tested.** Smoother steps and good combat reported with the Control upload. Stride used 284 eligible joint fallbacks. Visual benefit still open. |
+| Dec 25 | [Return / Reference](stride/RETURN.md) | Return felt smoother, including in town. Only two outdoor releases engaged its filter over four steps at 3×. | Keep outdoor and dungeon recovery in both Orbit modes, pending further testing. |
+| Dec 25 | [Return at 2×](orbit/README.md) | GPU canvas time fell and visual detail suffered. A town pullback from 48 to 1,950 units took one step despite ample GPU time. | Keep 3× as the default. Investigate camera contact independently. |
+| Dec 25 | [Orbit / Control](orbit/README.md) | Merged Toyz through 72ece41, including native widescreen. Isolated town recovery and dungeon glows by area. | **Awaiting Deck testing.** |
 
-## Current experiment · December 25
+## Orbit roadmap · December 25
 
-[Return 1](stride/RETURN.md) keeps the PlayStride movement fallback in both modes for comparison. Nine of ten marker windows involved stationary turns. Six included a large outward camera release. Neither Play run missed a normal-speed gameplay slot after warmup. Compare the original release with a brief draw-time adjustment and track which outdoor ground pieces change. The Stride 1.1 builder-specific data fix carries forward.
-
-## What would count as a win?
-
-For Return, look for fewer abrupt zoom-outs after a pillar or wall clears. Compare distant terrain on a separate straight run. Check adjusted steps and tile changes before interpreting a tie.
-
-### Still open for Stride
-
-Repeat the same straight run. Compare the player's movement against the feet and shadow. Look for less pulsing without sliding, stretched limbs or new timing spikes. Check the number of eligible fallbacks before interpreting a tie.
-
-**Up next** — Isolate paced presentation for upstream review. Investigate lighting and display waits separately. Keep shadow resolution, 16:10, higher-detail characters and area preloading for later.
+1. **Camera and GPU.** At the same town corner compare contact, large outward jumps, displayed radius, NPC distance and time over budget. An eligible camera recovery should finish promptly when clear. Watch for clipping or a delayed zoom. The first measurements came from different camera routes.
+2. **Dungeon lighting.** Compare a stationary view and two sustained turns at a lamp. Track matched and changed packets. If the halo improves while the wall still pulses, investigate the separate light intensity used on geometry.
+3. **Steps and smoke.** In the 3× Return town run, 162 of 168 gaps between recorded player dust spawns rounded to seven or eight game steps. Six of 169 spawn steps also had a joint rejection. Preserve the footfall rhythm. Measure motion after spawn separately from requests and shadow alignment. Orbit also counts smoke events sent by the area.
+4. **NPCs and text.** In 3× Return, 33,226 of 34,401 animated draw candidates matched on normal-speed intermediate pictures. This includes the player and enemies. Orbit records how many NPC slots moved. The [balloon layout](../crates/piney-fieldui/src/chat_msg.rs) projects a speaker then resolves overlaps. Track box movement first. A later render experiment should move the entire window and text together while preserving lifetime and overlap rules.
+5. **Shadows.** In 3× Return, 553,395 of 592,990 paired shadow casts were rebuilt. The [field shadow packet](../crates/piney-desktop/src/draw/shadow/mod.rs) uses a 256×256 buffer. The 2× capture also reported 256×256. Investigate a separate resolution experiment after profiling close-ups. Retain the current filtering, timing and resolution tonight.
+6. **Terrain.** All 1,120 outdoor selection changes in 3× Return occurred during measured movement. Probe opacity separately from membership before changing draw distance or preloading. Keep display timing, higher-detail models and upstream review as separate work items.
 
 ## Future quality of life
 

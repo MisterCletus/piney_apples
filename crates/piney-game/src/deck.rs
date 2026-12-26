@@ -1,7 +1,26 @@
 //! Optional Deck presentation cadence. The simulation retains its own clock.
 //! A target is measured from the previous slot, never from the end of a draw.
+pub(crate) mod glow;
 mod pose;
 pub(crate) mod snow;
+
+// Reuse the renderer's own scissor/position adjustment. Capture occurs
+// before the Session applies wide margins to the finished command list.
+fn widen_sprites<'a>(width: u16, sprites: impl Iterator<Item = &'a mut piney_render::Prim>) {
+    let margin = width.saturating_sub(piney_render::SCREEN_WIDTH) / 2;
+    if margin == 0 {
+        return;
+    }
+    let mut batch = Frame::new();
+    for p in sprites {
+        batch.width = piney_render::SCREEN_WIDTH;
+        batch.cmds.push(piney_render::Cmd::Prim(p.clone()));
+        batch.widen(margin);
+        if let Some(piney_render::Cmd::Prim(v)) = batch.cmds.pop() {
+            *p = v;
+        }
+    }
+}
 
 use piney_desktop::draw::shadow::sample;
 use piney_render::Frame;
@@ -37,6 +56,7 @@ pub(crate) struct History(
     pub Motion,
     Option<glam::Vec3>,
     pub sample::History,
+    glow::Frames,
 );
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -74,6 +94,8 @@ pub(crate) struct Stride {
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Motion {
+    pub lamps: glow::Counts,
+    pub glow_mode: Pivot,
     pub stride: Stride,
     pub enabled: bool,
     pub models: bool,
@@ -102,6 +124,7 @@ impl History {
     }
 
     pub fn capture(&mut self, snow: bool, shadows: bool, step: impl FnOnce() -> Frame) -> Frame {
+        let step = || if self.3.glow_mode != Pivot::Off { self.6.capture(step) } else { step() };
         let step = || if shadows { self.5.capture(step) } else { step() };
         if snow { self.2.capture(step) } else { step() }
     }
@@ -119,6 +142,7 @@ impl History {
         let Retry { mode, partial_mode, .. } = self.3.retry;
         let last = std::mem::replace(&mut self.4, target);
         self.3 = Motion {
+            glow_mode: self.3.glow_mode,
             stride: Stride { mode: self.3.stride.mode, ..Default::default() },
             enabled: self.3.enabled,
             models: self.3.models,
@@ -138,7 +162,24 @@ impl History {
         }
         let (old, new) = pair.ok_or("no_pair")?;
         self.3.retry.target_travel = last.zip(target).map(|(a, b)| a.distance(b)).filter(|d| d.is_finite());
-        pose::midpoint_with_snow(old, new, old_camera.zip(camera), &self.2, &mut self.3)
+        let mut result = pose::midpoint_with_snow(old, new, old_camera.zip(camera), &self.2, &mut self.3);
+        if self.3.glow_mode != Pivot::Off && scene.is_some_and(|s| s[0] == 2) {
+            let show = self.3.glow_mode == Pivot::Show;
+            match &mut result {
+                Ok((mid, ..)) => self.3.lamps = self.6.apply(mid, show),
+                // A static view may still contain flickering lights. This
+                // path only follows a successful scene and model match.
+                Err("unchanged") if !self.6.empty() => {
+                    let mut mid = new.clone();
+                    self.3.lamps = self.6.apply(&mut mid, show);
+                    if self.3.lamps.applied > 0 {
+                        return Ok((mid, 0, self.3.locked, 0));
+                    }
+                }
+                _ => {}
+            }
+        }
+        result
     }
 }
 
@@ -162,6 +203,8 @@ pub(crate) struct Clock {
     pub steady: bool,
     pub motion: bool,
     pub pivot: Pivot,
+    pub town: bool,
+    pub glow_mode: Pivot,
     pub return_mode: Pivot,
     pub previous_follow: Option<piney_world::deck_probe::Follow>,
     pub display_screen: Option<glam::Mat4>,

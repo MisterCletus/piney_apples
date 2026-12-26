@@ -64,6 +64,7 @@ impl Frames {
         CAPTURE.with_borrow_mut(|batch| batch.as_mut().unwrap().clear());
         let result = step();
         self.previous = std::mem::replace(&mut self.current, CAPTURE.take().unwrap_or_default());
+        super::widen_sprites(result.width, self.current.iter_mut().filter_map(|s| s.prim.as_mut()));
         result
     }
 
@@ -160,6 +161,24 @@ mod tests {
         assert!(!is_flake(&s));
         assert!(!is_flake(&sprite("EFF_sfa8fir1", 0.0)));
         assert!(!is_flake(&sprite("EFF_sfh8sno5", 0.0)));
+    }
+    #[test]
+    fn wide_snow_keeps_the_same_translation_as_the_frame() {
+        let mut h = Frames::default();
+        let mut capture = |x| {
+            h.capture(|| {
+                let packet = prim(x);
+                remember(&sprite("EFF_sfg8sno1", 1.), Some(&packet));
+                let mut f = frame(vec![Cmd::Prim(packet)]);
+                f.widen(51);
+                f
+            })
+        };
+        capture(10.);
+        let mut f = capture(18.);
+        assert_eq!(h.apply(&mut f), 1);
+        let Cmd::Prim(p) = &f.cmds[0] else { unreachable!() };
+        assert_eq!(p.verts[0].x, 65.);
     }
     #[test]
     fn sorted_and_culled_snow_keeps_identity_without_touching_hud_or_sources() {

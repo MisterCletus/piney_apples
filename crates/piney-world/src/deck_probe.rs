@@ -2,6 +2,15 @@
 use std::cell::Cell;
 #[derive(Default, Clone, Copy)]
 pub struct Probe {
+    town: bool,
+    pub desired: Option<f32>,
+    pub release: bool,
+    pub target_delta: Option<f32>,
+    pub axis_dot: Option<f32>,
+    pub smoke: usize,
+    pub line_face: Option<usize>,
+    pub sphere_face: Option<usize>,
+    pub sphere_offset: f32,
     pub area: Option<i32>,
     pub centre: Option<(i32, i32)>,
     pub ground: u32,
@@ -70,6 +79,10 @@ pub struct Follow {
     shown: f32,
 }
 
+/// Town-only opt-in. Accept sphere corrections immediately, even during recovery.
+pub fn enable_town() {
+    observe(|p| p.town = true);
+}
 pub fn begin_view(scene: Option<[i32; 6]>, last: Option<Follow>, show: bool) {
     STEP.set(Some(Probe { scene, follow: last, show, ..Default::default() }));
 }
@@ -112,12 +125,18 @@ fn returning(last: Follow, now: Follow) -> Option<f32> {
         || gap <= 320.0
         || gap > 2048.0
         || !(last.contact && gap > 350.0 || last.shown < last.radius)
-        || last.shown < 50.0
+        || last.shown < min_radius(now.scene[0])
         || !last.shown.is_finite()
     {
         return None;
     }
     Some(last.shown + 320.0)
+}
+
+// A town wall in the Deck capture held the eye at 47.95 units. Keep the
+// old minimum elsewhere and reject collapsed views in every area.
+fn min_radius(area: i32) -> f32 {
+    if area == 0 { 24.0 } else { 50.0 }
 }
 
 type Mat = [[u32; 4]; 4];
@@ -134,14 +153,14 @@ pub(crate) fn projection(c: &crate::camera::Camera, area: i32, awake: bool) -> O
     let a = c.list.active();
     if !awake
         || p.camera != 1
-        || p.sphere
-        || !(1..=2).contains(&area)
+        || (p.sphere && area != 0)
+        || !((area == 0 && p.town) || (1..=2).contains(&area))
         || scene[0] != area
         || c.list.id() != CamId::Field
         || a.kind != kind::FOLLOW
         || c.puppet_show
         || c.resetting
-        || !(50.0..=1960.0).contains(&p.radius)
+        || !(min_radius(area)..=1960.0).contains(&p.radius)
     {
         return None;
     }
@@ -160,11 +179,16 @@ pub(crate) fn projection(c: &crate::camera::Camera, area: i32, awake: bool) -> O
     {
         return None;
     }
-    let mut now = Follow { scene, target, axis, radius: p.radius, distance, contact: p.line, shown: p.radius };
+    p.desired = Some(distance);
+    let mut now =
+        Follow { scene, target, axis, radius: p.radius, distance, contact: p.line || p.sphere, shown: p.radius };
     let mut result = None;
     if let Some(old) = last {
         if old.scene == scene {
             p.raw_return = p.radius - old.radius;
+            p.release = old.contact && !now.contact;
+            p.axis_dot = Some(old.axis.dot(now.axis));
+            p.target_delta = Some(old.target.distance(now.target));
         }
         p.candidate = returning(old, now);
         if p.show
@@ -221,6 +245,28 @@ mod tests {
         assert!(head.abs_diff_eq(glam::Vec3::Z * 440., 0.05));
         assert_eq!(p.screen, Some(crate::draw::screen(&screen)));
         assert_eq!(c, original);
+        // Town contact is retained as history but must never move the eye.
+        begin_view(Some([0; 6]), None, true);
+        enable_town();
+        observe(|p| {
+            p.camera = 1;
+            p.radius = 970.;
+            p.sphere = true;
+        });
+        assert!(projection(&c, 0, true).is_none());
+        let last = end().follow.unwrap();
+        assert!(last.contact);
+        begin_view(Some([0; 6]), Some(Follow { radius: 47.95, shown: 47.95, ..last }), true);
+        enable_town();
+        observe(|p| {
+            p.camera = 1;
+            p.radius = 970.;
+        });
+        assert!(projection(&c, 0, true).is_some());
+        let sample = end();
+        assert!(sample.release);
+        assert!((sample.shown_radius.unwrap() - 367.95).abs() < 0.01);
+        assert_eq!(c, original);
         for (area, awake, hit) in [(0, true, false), (2, false, false), (2, true, true)] {
             begin_view(Some(scene), prior, true);
             observe(|p| {
@@ -231,6 +277,25 @@ mod tests {
             assert!(projection(&c, area, awake).is_none());
             assert!(end().screen.is_none());
         }
+    }
+    #[test]
+    fn town_wall_release_replays_observed_radius_and_rejects_new_contact() {
+        let a = Follow {
+            scene: [0; 6],
+            target: glam::Vec3::ZERO,
+            axis: glam::Vec3::Z,
+            radius: 47.95,
+            distance: 1950.,
+            contact: true,
+            shown: 47.95,
+        };
+        let b = Follow { target: glam::Vec3::X * 38., radius: 1950., shown: 1950., contact: false, ..a };
+        let next = returning(a, b).unwrap();
+        assert!((next - 367.95).abs() < 0.01);
+        assert!(returning(Follow { shown: next, ..b }, a).is_none());
+        assert!(returning(Follow { shown: 10., ..a }, b).is_none());
+        assert!(returning(a, Follow { distance: 970., ..b }).is_none());
+        assert!(returning(a, Follow { scene: [1; 6], ..b }).is_none());
     }
     #[test]
     fn only_contact_release_is_eased() {

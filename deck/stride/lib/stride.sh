@@ -6,7 +6,17 @@ mode=$1
 method=$2
 shift 2
 root=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
-scale=${1:-3}
+scale=3
+logging=yes
+shape=4:3
+for option in "$@"; do
+    case "${option,,}" in
+        1|2|3) scale=$option ;;
+        nolog) logging=no ;;
+        wide) shape=wide ;;
+        *) printf 'Choose 1, 2, 3, Wide or NoLog. Example: bash PlayOrbit.sh Wide NoLog\n' >&2; exit 2 ;;
+    esac
+done
 bin="$root/lib/piney-game"
 builder="$root/lib/piney-build"
 game=${PINEY_GAME_DIR:-"$root/../piney-apples-data/game"}
@@ -30,6 +40,13 @@ if [[ $method == reference || $method == return ]]; then
     release='Return 1'
     if [[ -d "$profile/memcard/slot1" ]]; then preview="$profile"; fi
     profile="$store/return-profile"
+fi
+if [[ $method == orbit || $method == base ]]; then
+    kit=Orbit
+    release='Orbit 1'
+    if [[ -d "$profile/memcard/slot1" ]]; then preview="$profile"; fi
+    if [[ -d "$store/return-profile/memcard/slot1" ]]; then preview="$store/return-profile"; fi
+    profile="$store/orbit-profile"
 fi
 cd -- "$root"
 message() {
@@ -57,8 +74,8 @@ ready() {
 }
 case "$scale" in 1|2|3) ;; *) fail "Run with no argument for 3x, or choose 1, 2 or 3.";; esac
 executable "$bin"
-unset PINEY_REDRAW_CSV PINEY_LOAD_CSV PINEY_DECK_CACHE_MIB
-mkdir -p "$root/private" "$root/results"
+unset PINEY_REDRAW_CSV PINEY_LOAD_CSV PINEY_DECK_CACHE_MIB PINEY_ORBIT_TRACE
+mkdir -p "$root/private"
 private=$(mktemp -d "$root/private/$(date +%Y%m%d-%H%M%S)-$mode-$method-XXXXXX")
 log="$private/local.log"
 if [[ "$mode" == check ]]; then
@@ -69,7 +86,7 @@ if [[ "$mode" == check ]]; then
 fi
 mkdir -p "$store"
 exec 9>"$store/running.lock"
-flock -n 9 || fail "Another Clock, Cache, Pivot, Shadow, Scenery or Stride session or data build is open. Close it first."
+flock -n 9 || fail "Another Deck session or data build is open. Close it first."
 stage=''
 cleanup() {
     if [[ -n "$stage" && "$stage" == "$store"/.stage-* && -d "$stage" ]]; then rm -rf -- "$stage"; fi
@@ -93,9 +110,15 @@ else
     if [[ -z ${PINEY_GAME_DIR:-} ]] && source_ok "$legacy"; then
         game="$legacy"
     fi
+    # Return 1 also kept a builder-specific copy. It is a source only.
+    if [[ -z ${PINEY_GAME_DIR:-} ]] && ! source_ok "$game"; then
+        for prior in "$store"/stride-v37-*; do
+            if ready "$prior" && source_ok "$prior"; then game=$prior; break; fi
+        done
+    fi
     source_ok "$game" || fail "No readable Infection source. Set PINEY_GAME_DIR to the folder containing infection.disc and chunks.pak."
     stage=$(mktemp -d "$store/.stage-XXXXXX")
-    printf 'First launch only. Rebuilding and verifying a separate Stride copy from your Infection data. This can take several minutes.\n'
+    printf 'First launch only. Rebuilding and verifying a separate game data copy from your Infection data. This can take several minutes.\n'
     if ! "$builder" --out "$stage" "$game/infection.disc" 2>&1 | tee "$private/builder.log"; then
         fail "Could not prepare version 37. Check free space and $private/builder.log. The original files have not been changed."
     fi
@@ -108,6 +131,10 @@ fi
 args=(--game "$game" --volume 1 --renderer modern --render-scale "$scale" --deck-rate 60 --fps-cap 0 --deck-fifo --deck-original-detail --fullscreen --deck-direct --deck-camera --deck-paced --deck-snow)
 export PINEY_DECK_CACHE_MIB=1024
 case "$method" in
+    base|orbit)
+        args+=(--deck-pivot --deck-shadows --deck-models --deck-stride --deck-return --picture-shape "$shape")
+        if [[ $method == orbit ]]; then args+=(--deck-town --deck-glow)
+        else args+=(--deck-glow-observe); fi ;;
     reference) args+=(--deck-pivot --deck-shadows --deck-models --deck-stride --deck-return-observe) ;;
     return) args+=(--deck-pivot --deck-shadows --deck-models --deck-stride --deck-return) ;;
     control) args+=(--deck-pivot --deck-shadows --deck-models --deck-stride-observe) ;;
@@ -142,18 +169,27 @@ case "$mode" in
         fi
         [[ -d "$profile/memcard/slot1" && ! -L "$profile" && ! -L "$profile/memcard" && ! -L "$profile/memcard/slot1" ]] || fail "Inspect the existing profile at $profile. It was not replaced."
         export PINEY_HOME="$profile"
-        args+=(--mode game --card "$profile/memcard/slot1" --trace-field)
+        args+=(--mode game --card "$profile/memcard/slot1")
+        if [[ $logging == yes ]]; then args+=(--trace-field); fi
         ;;
     *) fail "Unknown shortcut." ;;
 esac
+if [[ $logging == no ]]; then
+    printf 'Piney Deck %s • %s at %sx. Performance recording is off.\n' "$kit" "$method" "$scale"
+    exec "$bin" "${args[@]}"
+fi
 run="$root/results/${private##*/}"
-mkdir "$run"
+mkdir -p "$run"
 export PINEY_REDRAW_CSV="$run/redraw.csv" PINEY_LOAD_CSV="$run/load.csv"
+if [[ $kit == Orbit ]]; then export PINEY_ORBIT_TRACE=1; fi
 printf 'Piney Deck %s • %s at %sx. Results in %s\n' "$kit" "$method" "$scale" "$run"
 if [[ "$mode" == play ]]; then
     note='Run straight at normal speed with a steady camera. See a hitch? Double-tap fast-forward, then continue at normal speed. Logging covers the first six minutes in game.'
     if [[ $kit == Return ]]; then
         note='Stand near a pillar or wall in a field or dungeon. Zoom out, release zoom and turn slowly in both directions. Double-tap fast-forward AFTER a hitch. Run toward distant terrain in an outdoor field. Logging covers six minutes.'
+    fi
+    if [[ $kit == Orbit ]]; then
+        note="15-minute capture. Turn near a wall in town and watch the camera pull back. Try a dungeon lamp. Double-tap fast-forward AFTER a hitch. Quit normally. To disable tracing, add NoLog."
     fi
     if [[ -t 1 ]]; then
         printf '\n%s\n\n' "$note"
@@ -179,9 +215,13 @@ awk -f "$root/lib/timeline.awk" "$run/redraw.csv" > "$run/timeline.csv"
     awk -v marks="$run/markers.csv" -v windows="$run/before-taps.csv" -f "$root/lib/shadow.awk" "$run/redraw.csv"
     awk -v lamps="$run/lights.csv" -v turns="$run/turns.csv" -f "$root/lib/scenery.awk" "$run/redraw.csv"
     awk -v data="$run/stride.csv" -f "$root/lib/stride.awk" "$run/redraw.csv"
-    if [[ $kit == Return ]]; then
+    if [[ $kit == Return || $kit == Orbit ]]; then
         awk -v data="$run/terrain.csv" -f "$root/lib/terrain.awk" "$run/redraw.csv"
     fi
-    printf 'Build %s. Extra runtime texture budget %s MiB.\n' "$release (Toyz 4e45080 + Deck changes)" "$PINEY_DECK_CACHE_MIB"
+    if [[ $kit == Orbit ]]; then
+        printf 'Picture shape %s. Capture limit 15 minutes.\n' "$shape"
+        awk -v data="$run/movement.csv" -f "$root/lib/orbit.awk" "$run/redraw.csv"
+    fi
+    printf 'Build %s. Extra runtime texture budget %s MiB.\n' "$release (Toyz 72ece41 + Deck changes)" "$PINEY_DECK_CACHE_MIB"
 } > "$run/summary.txt"
 cat "$run/summary.txt"

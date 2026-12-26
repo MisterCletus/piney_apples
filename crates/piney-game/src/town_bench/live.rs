@@ -1,5 +1,5 @@
 //! Optional window measurements for the Deck. No fences, per-frame I/O,
-//! screen contents or general input log. Count fast-forward presses only. Resolve after six minutes or on exit.
+//! screen contents or general input log. Count fast-forward presses only. Resolve on exit, including when the capture window fills.
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::time::{Duration, Instant};
@@ -10,6 +10,11 @@ mod draw_timer;
 /// from the game, or file paths are captured.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Stages {
+    npc_moved: usize,
+    npc_max: f32,
+    chat_live: usize,
+    chat_shift: usize,
+    chat_max: f32,
     pub step: Duration,
     pub interpolate: Duration,
     pub render: Duration,
@@ -40,6 +45,8 @@ pub(crate) struct Stages {
 
 pub(crate) struct Trace {
     pub stages: Stages,
+    movement: Option<Movement>,
+    limit: Duration,
     last_position: Option<[f32; 2]>,
     last_shadow: Option<u64>,
     cpu_begin: f64,
@@ -77,7 +84,13 @@ struct Row {
 #[cfg(target_os = "linux")]
 mod load;
 
-const MAX: usize = 30_000;
+// Hard cap bounds memory even on unusual display refresh rates.
+const MAX: usize = 60_000;
+#[derive(Default)]
+pub(crate) struct Movement {
+    pub npcs: [Option<[f32; 2]>; 32],
+    pub chat: [Option<(u32, i32, i32)>; 4],
+}
 
 impl Trace {
     pub(crate) fn requested() -> Option<Self> {
@@ -99,6 +112,8 @@ impl Trace {
             file,
             timer: None,
             stages: Stages::default(),
+            movement: None,
+            limit: Duration::from_secs(if std::env::var_os("PINEY_ORBIT_TRACE").is_some() { 900 } else { 360 }),
             last_position: None,
             last_shadow: None,
             cpu_begin: 0.0,
@@ -116,6 +131,37 @@ impl Trace {
 
     pub(crate) fn set_device(&mut self, gpu: &piney_render::Gpu) {
         self.timer = draw_timer::Timings::new(gpu);
+    }
+
+    // The previous sample stays in RAM only. Export aggregate deltas,
+    // never names, text, world coordinates or speaker handles.
+    pub(crate) fn movement(&mut self, m: Option<Movement>) {
+        let Some(now) = m else {
+            self.movement = None;
+            return;
+        };
+        self.stages.chat_live = now.chat.iter().flatten().count();
+        if let Some(last) = self.movement.replace(now) {
+            let current = self.movement.as_ref().unwrap();
+            for (a, b) in current.npcs.iter().zip(last.npcs) {
+                if let (Some([x, y]), Some([u, v])) = (a, b) {
+                    let delta = (x - u).hypot(y - v);
+                    if delta > 0.01 && delta <= 100. {
+                        self.stages.npc_moved += 1;
+                        self.stages.npc_max = self.stages.npc_max.max(delta);
+                    }
+                }
+            }
+            for (a, b) in current.chat.iter().zip(last.chat) {
+                if let (Some((id, x, y)), Some((prev, u, v))) = (a, b)
+                    && *id == prev
+                    && (*x != u || *y != v)
+                {
+                    self.stages.chat_shift += 1;
+                    self.stages.chat_max = self.stages.chat_max.max((*x as f32 - u as f32).hypot(*y as f32 - v as f32));
+                }
+            }
+        }
     }
 
     pub(crate) fn nearby(&mut self, sample: Option<([f32; 2], usize, Option<u32>)>) {
@@ -234,7 +280,7 @@ impl Trace {
             output,
             missed,
         });
-        self.rows.len() >= MAX || at >= Duration::from_secs(360)
+        self.rows.len() >= MAX || at >= self.limit
     }
 }
 
@@ -253,7 +299,7 @@ impl Drop for Trace {
 fn write(out: &mut impl Write, rows: &[Row]) -> std::io::Result<()> {
     writeln!(
         out,
-        "start_us,interval_us,outside_redraw_us,game_steps,tick_draw_us,acquire_us,present_us,total_us,pose,models_interpolated,missed_slots,rigid_matches,handoff_wait_us,ready_us,finish_interval_us,canvas_gpu_us,model_draws,draws_with_nodes,snow_interpolated,speed,context,decision,step_us,interpolate_us,render_us,feedback_us,tick_cpu_us,slot_late_us,snow_visible,models_matched,arc_models,camera_turn_mdeg,camera_travel,npc_count,nearest_npc_xy,player_travel,no_partner,nonmutual,invalid_matrix,node_candidates,node_matched,shadow_passes,shadow_tris,shadow_width,shadow_height,shadow_changed,upload_hits,reserve_hits,reserve_saved_bytes,upload_new,upload_bytes,file_new,file_bytes,upload_expired,bypassed,evicted,budget_bytes,reserve_charged,reserve_payload,reserve_entries,upload_us,file_us,texture_bytes,ccs_bytes,pipelines,vertices,follow_target_step,retry_status,strict_matched,retry_matched,retry_static,retry_us,ff_presses,ff_mode,skin_recovered,skin_no_partner,skin_nonmutual,skin_invalid,shadow_casts,shadow_rebuilt,shadow_static,shadow_missing_or_duplicate,shadow_rejected,shadow_changed_passes,shadow_unpaired,shadow_us,partial_retry,camera_calls,line_hit,sphere_push,correction_units,final_radius,room_lights,light_draw_calls,light_again_calls,first_pattern,first_alpha4096,root_rejected,joint_rejected_draws,first_joint_model,first_joint_index,first_joint_reason,stride_eligible,stride_applied,player_dust_requests,player_dust_spawned,other_dust_spawned,area_kind,chip_x,chip_y,ground_tiles,covers,fading,terrain_ids,terrain_opacity,radius_delta,display_radius,return_candidate,return_applied"
+        "start_us,interval_us,outside_redraw_us,game_steps,tick_draw_us,acquire_us,present_us,total_us,pose,models_interpolated,missed_slots,rigid_matches,handoff_wait_us,ready_us,finish_interval_us,canvas_gpu_us,model_draws,draws_with_nodes,snow_interpolated,speed,context,decision,step_us,interpolate_us,render_us,feedback_us,tick_cpu_us,slot_late_us,snow_visible,models_matched,arc_models,camera_turn_mdeg,camera_travel,npc_count,nearest_npc_xy,player_travel,no_partner,nonmutual,invalid_matrix,node_candidates,node_matched,shadow_passes,shadow_tris,shadow_width,shadow_height,shadow_changed,upload_hits,reserve_hits,reserve_saved_bytes,upload_new,upload_bytes,file_new,file_bytes,upload_expired,bypassed,evicted,budget_bytes,reserve_charged,reserve_payload,reserve_entries,upload_us,file_us,texture_bytes,ccs_bytes,pipelines,vertices,follow_target_step,retry_status,strict_matched,retry_matched,retry_static,retry_us,ff_presses,ff_mode,skin_recovered,skin_no_partner,skin_nonmutual,skin_invalid,shadow_casts,shadow_rebuilt,shadow_static,shadow_missing_or_duplicate,shadow_rejected,shadow_changed_passes,shadow_unpaired,shadow_us,partial_retry,camera_calls,line_hit,sphere_push,correction_units,final_radius,room_lights,light_draw_calls,light_again_calls,first_pattern,first_alpha4096,root_rejected,joint_rejected_draws,first_joint_model,first_joint_index,first_joint_reason,stride_eligible,stride_applied,player_dust_requests,player_dust_spawned,other_dust_spawned,area_kind,chip_x,chip_y,ground_tiles,covers,fading,terrain_ids,terrain_opacity,radius_delta,display_radius,return_candidate,return_applied,desired_distance,cleared_contact,target_travel,view_dot,line_poly,sphere_poly,sphere_offset,smoke_requests,npc_slots_moved,npc_max_step,chat_live,chat_slots_moved,chat_max_shift,glows_visible,glows_matched,glows_alpha,glows_motion,glows_applied"
     )?;
     let mut previous: Option<&Row> = None;
     for r in rows {
@@ -426,7 +472,31 @@ fn write(out: &mut impl Write, rows: &[Row]) -> std::io::Result<()> {
         )?;
         col!(p.shown_radius);
         col!(p.candidate);
-        writeln!(out, ",{}", u8::from(p.screen.is_some()))?;
+        write!(out, ",{}", u8::from(p.screen.is_some()))?;
+        col!(p.desired);
+        write!(out, ",{}", u8::from(p.release))?;
+        col!(p.target_delta);
+        col!(p.axis_dot);
+        col!(p.line_face);
+        col!(p.sphere_face);
+        let s = &r.stages;
+        let l = m.lamps;
+        writeln!(
+            out,
+            ",{:.2},{},{},{:.2},{},{},{:.2},{},{},{},{},{}",
+            p.sphere_offset,
+            p.smoke,
+            s.npc_moved,
+            s.npc_max,
+            s.chat_live,
+            s.chat_shift,
+            s.chat_max,
+            l.visible,
+            l.paired,
+            l.alpha,
+            l.moved,
+            l.applied
+        )?;
         previous = Some(r);
     }
     Ok(())
@@ -482,7 +552,7 @@ mod tests {
         write(&mut csv, &rows).unwrap();
         let csv = String::from_utf8(csv).unwrap();
         assert!(csv.lines().last().unwrap().contains(",1,toggle,"));
-        assert!(csv.lines().all(|row| row.split(',').count() == 119));
+        assert!(csv.lines().all(|row| row.split(',').count() == 137));
         let csv =
             csv.lines().map(|line| line.split(',').take(33).collect::<Vec<_>>().join(",") + "\n").collect::<String>();
         assert!(csv.ends_with("0,,,1,4000,300,40,4340,intermediate,4,0,2,0,4320,,1324,8,3,7,1x,field,midpoint,0,0,0,0,0,0,8,0,0,0,0\n16680,16680,12340,0,3,,,9,repeat,0,2,0,0,,,,,,0,3x,field,fast,0,0,0,0,0,0,0,0,0,0,0\n"));

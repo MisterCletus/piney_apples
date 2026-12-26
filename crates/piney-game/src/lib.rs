@@ -117,6 +117,8 @@ struct App {
     presented: Instant,
     deck: deck::Clock,
     redraw_trace: Option<town_bench::live::Trace>,
+    // Once the capture fills, defer GPU readback and writing until exit.
+    finished_trace: Option<town_bench::live::Trace>,
     /// Held until the window's device exists.
     assets: Option<Assets>,
     renderer: Option<Box<dyn Renderer>>,
@@ -254,7 +256,7 @@ impl App {
                 Ok(s) => {
                     self.mode = Box::new(s);
                     self.ring.clear();
-                    self.mode.set_hud(self.screen.hud());
+                    self.mode.set_hud(self.hud());
                     self.apply_rules();
                     self.listen();
                     format!("story {n}")
@@ -313,7 +315,7 @@ impl App {
                     renderer.set_scale(self.screen.render_scale);
                 }
             }
-            Key::HudScale | Key::MinimapScale => self.mode.set_hud(self.screen.hud()),
+            Key::PictureShape | Key::HudScale | Key::MinimapScale => self.mode.set_hud(self.hud()),
             Key::FastForwardMode | Key::FastForwardSpeed | Key::FastForwardKey | Key::FastForwardButton => {
                 self.fast.set_config(fast::Config::of(&self.run));
             }
@@ -507,7 +509,7 @@ impl App {
         self.deck.history = Default::default();
         self.deck.previous_follow = None;
         self.deck.display_screen = None;
-        self.mode.set_hud(self.screen.hud());
+        self.mode.set_hud(self.hud());
         self.apply_rules();
         self.listen();
         self.iso = path;
@@ -905,7 +907,7 @@ impl App {
             let begin_step = measure.then(Instant::now);
             let returning = self.deck.return_mode != deck::Pivot::Off;
             if returning {
-                // Keep this independent of the logger and its six minute limit.
+                // Keep this independent of the logger and its time limit.
                 let scene = if speed.is_none()
                     && !self.console.open
                     && self.quit.is_none()
@@ -923,9 +925,13 @@ impl App {
                     self.deck.previous_follow.take(),
                     self.deck.return_mode == deck::Pivot::Show,
                 );
+                if self.deck.town {
+                    piney_world::deck_probe::enable_town();
+                }
             } else if self.redraw_trace.is_some() {
                 piney_world::deck_probe::begin();
             }
+            self.deck.history.3.glow_mode = self.deck.glow_mode;
             let mut frame = self.deck.history.capture(self.deck.snow, self.deck.shadows, || self.mode.step(&self.pad));
             if let (Some(t), Some(trace)) = (begin_step, &mut self.redraw_trace) {
                 trace.stages.step += t.elapsed();
@@ -999,8 +1005,10 @@ impl App {
             trace.stages.context = self.mode.motion_context().err().unwrap_or("field");
             if submitted && trace.stages.context == "field" {
                 trace.nearby(self.mode.deck_nearby());
+                trace.movement(self.mode.deck_movement());
             } else if trace.stages.context != "field" {
                 trace.nearby(None);
+                trace.movement(None);
             }
             trace.stages.snow = if self.deck.snow && submitted { self.deck.history.visible_snow() } else { 0 };
             trace.stages.decision = if fast_this_frame {
@@ -1251,11 +1259,16 @@ impl App {
             && let Some(trace) = &mut self.redraw_trace
             && trace.end(self.presented, self.frame_no, self.deck.output, self.deck.missed)
         {
-            self.redraw_trace = None;
+            self.finished_trace = self.redraw_trace.take();
         }
         if self.exit {
             event_loop.exit();
         }
+    }
+
+    /// The HUD and the picture's margins in the window as it is.
+    fn hud(&self) -> mode::Hud {
+        self.screen.hud(self.win.as_ref().map_or(self.screen.window, |w| (w.config.width, w.config.height)))
     }
 
     fn present(&mut self, slot: Instant) {
@@ -1279,7 +1292,8 @@ impl App {
         // SetDisplayOffset's DX / DY: 5 video clocks a pixel at 512 wide
         // (MAGH 4), and a line of the interlaced frame a row of the 448.
         let (dx, dy) = self.display_offset;
-        let crtc = Pcrtc { offset: [dx as f32 / 5.0, dy as f32], deflicker: self.screen.deflicker };
+        let offset = [dx as f32 / 5.0, dy as f32];
+        let crtc = Pcrtc { offset, deflicker: self.screen.deflicker, shape: self.screen.fit() };
         // The rewind's or fast-forward's corner mark, when the console is
         // not over it.
         let rate = self.mode.frame_rate();
@@ -1344,6 +1358,7 @@ impl ApplicationHandler for App {
                 return;
             }
         }
+        self.mode.set_hud(self.hud());
         self.last = Instant::now();
         self.deck.next = None;
         self.deck.history = Default::default();
@@ -1376,6 +1391,7 @@ impl ApplicationHandler for App {
                         let logical = size.to_logical::<f64>(w.window.scale_factor());
                         self.window_size = (logical.width.round() as u32, logical.height.round() as u32);
                     }
+                    self.mode.set_hud(self.hud());
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
@@ -2039,6 +2055,9 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
             "--deck-motion" => deck.motion = true,
             "--deck-shadows" => deck.shadows = true,
             "--deck-models" => deck.models = true,
+            "--deck-town" => deck.town = true,
+            "--deck-glow" => deck.glow_mode = deck::Pivot::Show,
+            "--deck-glow-observe" => deck.glow_mode = deck::Pivot::Observe,
             "--deck-return" => deck.return_mode = deck::Pivot::Show,
             "--deck-return-observe" => deck.return_mode = deck::Pivot::Observe,
             "--deck-stride" => deck.stride_mode = deck::Pivot::Show,
@@ -2131,6 +2150,8 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
                 println!("--deck-direct: use the Deck deadline directly with --deck-rate");
                 println!("--deck-shadows: rebuild matched shadow volumes at each accepted midpoint");
                 println!("--deck-models: recover nearby animated models in world space");
+                println!("--deck-town: extend Return to cleared town contacts");
+                println!("--deck-glow / --deck-glow-observe: smooth or measure dungeon glow sprites");
                 println!("--deck-return / --deck-return-observe: ease or observe large follow camera releases");
                 println!("--deck-stride / --deck-stride-observe: move a held pose or just log the possible recovery");
                 println!("--deck-scenery / --deck-scenery-observe: show or only measure partial scenery recovery");
@@ -2437,7 +2458,7 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
             }
         };
         renderer.set_scale(display.render_scale);
-        mode.set_hud(display.hud());
+        mode.set_hud(display.hud(display.window));
         mode.set_rules(&rule_lines);
         let mut pad = Pad::default();
         let mut replay = replay;
@@ -2733,6 +2754,10 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
     let (tuning, mouse_camera) = (settings::tuning::tuning(&run), settings::tuning::mouse(&run));
     let fast = fast::FastForward::new(fast::Config::of(&run));
     let state_controls = states::Controls::new(states::Config::of(&run));
+    if (deck.town || deck.glow_mode != deck::Pivot::Off) && deck.return_mode != deck::Pivot::Show {
+        tracing::error!("Orbit requires --deck-return");
+        return ExitCode::from(2);
+    }
     if deck.return_mode != deck::Pivot::Off && (deck.pivot != deck::Pivot::Show || deck.exact) {
         tracing::error!("Return requires --deck-pivot and smooth presentation");
         return ExitCode::from(2);
@@ -2777,6 +2802,7 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
         presented: Instant::now(),
         deck,
         redraw_trace: town_bench::live::Trace::requested(),
+        finished_trace: None,
         assets: Some(assets),
         renderer: None,
         adapter: None,
@@ -2822,7 +2848,7 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
         mute,
         launching,
     };
-    app.mode.set_hud(app.screen.hud());
+    app.mode.set_hud(app.hud());
     app.apply_rules();
     app.listen();
     // The console's lines typed, kept between runs in the build's folder.

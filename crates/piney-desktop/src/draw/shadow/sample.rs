@@ -115,6 +115,15 @@ impl History {
         CAPTURE.set(Some(std::mem::take(&mut self.old)));
         let frame = step();
         self.old = std::mem::replace(&mut self.new, CAPTURE.take().unwrap_or_default());
+        // Session widens the finished frame after packet capture. Match its
+        // horizontal shift exactly, without stretching the shadow buffer.
+        let margin = f32::from(frame.width.saturating_sub(piney_render::SCREEN_WIDTH) / 2);
+        if margin > 0. {
+            for s in &mut self.new {
+                s.output.rect[0] += margin;
+                s.output.rect[2] += margin;
+            }
+        }
         frame
     }
 
