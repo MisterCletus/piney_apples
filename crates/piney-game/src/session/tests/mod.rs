@@ -6439,6 +6439,9 @@ mod wood_tornado;
 /// A dungeon portal's group: ccInitRand's draws.
 mod portal_draws;
 
+/// The rules told that all portals are open.
+mod area_cleared;
+
 // Playthroughs: the story's scripts (run by piney-event's VM, as every
 // event is) played from a start point with a scripted pad, checked.
 
@@ -6505,6 +6508,7 @@ mod later_drains;
 mod later_grunties;
 mod own_air;
 mod own_areas;
+mod own_class;
 mod own_counters;
 mod own_files;
 mod own_foes;

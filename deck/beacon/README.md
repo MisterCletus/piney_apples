@@ -1,31 +1,40 @@
-# Beacon 1 • Steam Deck
+# Beacon 2 • Linux test build
 
-[Start here](START-HERE.txt) · [Linux test kit](https://github.com/MisterCletus/piney_apples/tree/beacon-1-linux) · [Source and roadmap](https://github.com/MisterCletus/piney_apples/blob/deck/deck/TIMELINE.md)
+[Start here](START-HERE.txt) · [Fork roadmap](https://github.com/MisterCletus/piney_apples/blob/beacon-lab/deck/TIMELINE.md)
 
-This build includes Toyz main through `2d55a4982fd8753905597b76041494d5a7dec12f`. The player supplies the US Infection data and an earlier Deck test card. No disc content, saves or trace data ship with the kit.
+Based on Toyz v0.1.19, `728d1348a72bf567669c91de8858780a623d4b00`. The player provides US Infection data and an earlier test card. The first run copies the newest available test profile by kit generation, preferring Beacon 1. All three launchers share that new copy.
 
-## Why these changes
+## Changes in the test build
 
-Both Ember traces used Wide at 3×. Across 28,874 normal gameplay submissions after warmup, the app reported zero missed slots. This measures scheduling at the application, not what Gamescope delivered. Motion can still visibly step within a well-paced scene.
+- Recognize field flares from field_eff as well as town_z. Distinguish their source in the matching key. The six flare sprites represent sun glare. A field fixture may use different art.
+- Allow matching overhead groups on consecutive ticks within the skill and item targeting page (65). Only the matching HUD moves. Skip page changes, feedback frames and target changes. The game keeps its targeting, damage, sound, controls and timing.
+- Record menu_id in redraw.csv and beacon.csv to separate targeting from casting and pickup dialogs. Preserve the original simulation and stock speech generation. Keep Beacon bubble motion, both Prism canal improvements, owner matching and 2× shadows.
+- PlayControl disables the experimental HUD, gate and field changes. NoHUD and NoFieldFX isolate the new paths. StockBubbles remains available.
 
-| Ember observation | FineShadows | Original shadow size |
-| --- | ---: | ---: |
-| Normal gameplay submissions | 13,695 | 15,179 |
-| Intermediate poses / opportunities | 6,789 / 6,807 | 7,529 / 7,550 |
-| Matched overhead groups / observed | 1,702 / 1,750 | 2,099 / 2,119 |
-| Overhead groups actually moved | 0 | 0 |
-| Bubble layout samples | 783 | 1,661 |
-| GPU p95, ms | 9.90 | 9.42 |
+## Beacon 1 trace review • December 30, 2026
 
-The routes and combat loads differed, so the GPU times do not measure the cost of supersampling. The tester preferred the pairing and detail on fallen characters and reported smoother smoke. Keep owner matching, smoke and mist, use 2× shadows, and restore Prism's combination of 512×512 canal sampling and intermediate reflection coordinates.
+Three 3× Wide runs covered the default 2× shadows, 4× shadows and original speech motion. The recordings measure application submissions and timed canvas work. The display, final audio playback and individual lines of dialogue were not recorded. Locations rely on the player's descriptions and scene context. Counters describe repeated samples, not distinct objects or messages.
 
-**Combat.** Ember's overhead sampler was observing only. Beacon draws an intermediate pose for uniquely matched primary reticles, Attack, enemy HP anchors, Protect and break marks. It moves the four corners with the centre and samples compatible pulses and fades. The bar keeps actual HP. A target switch, incompatible group, large jump or ambiguous match can still step. Damage, input, target selection, message lifetime and animation events retain the original game ticks. Other combat sprites and ordinary menu highlights are outside this pass.
+| Observation | Evidence and interpretation |
+| --- | --- |
+| Long slowdowns | Wide at 192.26–333.02 s and Shadows4x in a menu at 367.44–379.49 s started 60.19 and 60.15 seconds after the last recorded fast-forward press. Median surface acquisition waits were 23.44 and 24.49 ms. The tester confirmed leaving Wide idle. The logs cannot identify an OS policy or confirm inactivity in the second run. |
+| Mac Anu to field | At 115.17, 108.36 and 86.20 s the setup gaps were 187.65, 193.09 and 189.70 ms. The game step took 183.53, 188.93 and 185.15 ms. Profile setup, asset construction and event passes before changing arrival effects. Further setup stalls reached 225 ms. |
+| Water | Two scrolling layers moved in 15,488 samples. The scene-sampled reflection changed coordinates in 20 of 7,744 observations. Only 2,443 passed the pairing checks. A static camera can legitimately give identical coordinates. Measure topology, coordinate jumps and quantization separately before loosening rejection. |
+| Gate | StockBubbles had 89 midpoints and 89 exact frames in the first three seconds, with no missed slots. Its gate menu began at 79.2 s. The initial scene uses normal pose matching, so a startup-only ring problem is still open. |
+| Chat | The journal captures text on open. Visibility is evaluated later. Across normal single-step field and menu rows, 1,989 slot checks lacked a projected screen position. Unlisted speakers and expiry are separate. A partial packet batch can also skip motion while still rendering text. |
+| Field lights | The two 4× marker clusters near 174 and 184 s had no missed slots. Beacon 1 filtered all field flares out of its sprite matcher. Verify flare counters in Beacon 2, then isolate any remaining fixture-specific animation. |
+| Pickup | Wide had 625 changes in 641 particle samples. The two 4× bursts had 519 of 526 and 343 of 419. No missed slots in those bursts. The traces cannot name the item. Check the start, dialog boundary and end rather than just the moving particles. |
+| Skill and death effects | Two 4× casts at 381.8 and 386.5 s each had 51 menu steps alternating with 50 repeats. The 381–392.3 s interval had no missed slots and 14 feedback decisions. The last four presses came after the main death and spell effects. Preserve frame history when an effect reads it. |
+| Enemies and selection | Matched models already receive intermediate transforms. Missing, discontinuous or ambiguous identities keep the game pose. At the final double pair 98 aim groups were observed and 95 moved in the 392.31–396.93 s interval. Ordinary menu frames lacked this path. Count per-actor coverage once stable draw keys are available. |
+| Footsteps and chests | Animation notes 1 and 2 trigger footfall sounds on simulation ticks. A chest advances its main animation in box_main, with the opening effect on a separate path. The chest counters measure shadows. Audio drift and lid pose coverage need their own measurements. |
 
-**Chaos Gate.** The second run's 3:19–4:10 menu interval included 1,522 menu decisions, 1,523 repeats and 15 fast decisions. Both gate markers land here. On stable town gate pages only, sample reciprocally matched chgate models, including compatible node transforms, UV motion and fades. Keep the current UI and skip page transitions. Separate ring sprites or a different mesh can still step. Compare two ring bursts with NoGate if needed.
+**Idle versus active play.** Of 4,095 normal-speed field slots missed in Wide, 4,088 fell within the sustained idle-related buffer wait. The remaining seven occurred on the first two recovery rows at 333.146 and 333.169 seconds. Outside that interval and recovery, the field missed zero slots. Both other runs also missed zero normal-speed field slots. This excludes setup and menus. The separate setup hitches and repeated poses are real even where field cadence is steady.
 
-**Field.** The 4:40–4:43 cluster coincided with frequent sun flare requests and no tracked dungeon glows. That cannot identify the fixture. Beacon samples compatible flare sprites and small texture-coordinate and opacity changes on matched field models. Preserve large resets, culling, texture swaps and spawn times. The terrain path uses the main scaled picture. At 1280×800 Wide the normal 512×448 picture gains 51 columns on either side, yielding 614×448 before 3× scaling, or 1842×1344 internally. Original textures can be far smaller. The default tile fade runs from 6700 to 7200 world units with a separate distant cutoff. Props have other rules. No extra detail or draw distance was added.
+The normal 59.94 Hz presentation period is 16.683 ms and a two-blank game tick is 33.367 ms. In the three traces the largest timed canvas sample was 11.963 ms and the longest interpolation was 3.789 ms. These stages can overlap other work. Counting every interval above 16.67 ms as a miss would flag correctly paced frames.
 
-**Speech.** There were 2,444 layout samples across both runs. These can include the same line many times. Before the first run's 50.3 s marker, three seconds contained 78 live slot samples and zero layouts. Offscreen characters can count. The motion code operates after layout and never creates or closes a conversation. Now count expiry, removal from the list, missing projected positions, layout, complete windows and labels separately. Use StockBubbles on the same route to check a possible visual regression. No dialogue content goes in these counters.
+## Upstream work stays separate
+
+[PR 121](https://github.com/Toyz/piney_apples/pull/121) remains the overview. Two small source branches independently track upstream main. The rewind fix avoids a per-tick frame copy. The paced clock is a single default-off display setting. It does not add intermediate poses by itself. Neither change needs the kits, runtime flags, logs, journal or probes in this lab. The test kit uses the established Beacon scheduler to isolate the HUD and flare changes.
 
 ## Options
 

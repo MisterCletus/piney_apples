@@ -322,8 +322,10 @@ pub trait Mode {
         None
     }
 
-    /// An uninterrupted field scene eligible for render-only extra poses.
-    fn gate_scene(&self) -> Option<crate::deck::Scene> {
+    fn menu_id(&self) -> i32 {
+        -1
+    }
+    fn menu_scene(&self, _gate: bool, _hud: bool) -> Option<crate::deck::Scene> {
         None
     }
     fn motion_scene(&self) -> Option<crate::deck::Scene> {
@@ -356,6 +358,11 @@ pub trait Mode {
     /// Not the game's: the rules' switches and settings
     /// (docs/port/rules.md), handed to the game every frame.
     fn set_rules(&mut self, _config: &piney_rules::Config) {}
+
+    /// Not the game's: `Key::InvertCameraY`'s and `Key::InvertEyeViewY`'s
+    /// switches, handed to the game every frame
+    /// (`piney_world::camera::Camera::set_turn`).
+    fn set_camera_turn(&mut self, _turn: piney_world::camera::Turn) {}
 
     /// Not the game's: the player's controls, for the rules that show a
     /// button as its key (docs/port/buttons.md).

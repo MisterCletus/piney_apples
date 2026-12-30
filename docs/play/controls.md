@@ -52,8 +52,10 @@ than 100% walks) and how fast the right stick's keys turn the camera.
 **Mouse camera** (off by default) turns the camera with the mouse, with
 its own sensitivity and an invert option; the pointer is held and hidden
 while the game has the window, and let go for the console, the quit
-prompt (Escape) or another window. At their defaults these change
-nothing.
+prompt (Escape) or another window. **Invert camera Y** turns the right
+stick's up and down round, with a switch for the third person and one for
+the eye view (L2). The mouse turns with it, and its own invert option turns
+it back. At their defaults these change nothing.
 
 ## Fast-forward
 
@@ -148,7 +150,8 @@ the sounds of mods are on the Settings page too. The console changes all but the
 `deflicker on`, `render_scale N` (1
 to 8), `picture_shape wide` (or `stretched`, `4:3`), `vsync off`,
 `fps_cap N` (0 for none), `hud_scale N` (0.5 to 1), `minimap_scale N` (0.5
-to 1, a share of the HUD size), `draw_distance N` (1 to 3, only what is drawn: the
+to 1, a share of the HUD size), `minimap_alone on` (its size is its own and no
+share of the HUD's), `draw_distance N` (1 to 3, only what is drawn: the
 game is the same) and `fullscreen on`; `settings` lists them all as the run
 has them. The game itself runs at its own rate whatever these are. A render
 scale past the window's own size smooths the picture's edges, and

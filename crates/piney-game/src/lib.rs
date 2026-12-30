@@ -282,6 +282,7 @@ impl App {
                     self.mode = Box::new(s);
                     self.ring.clear();
                     self.mode.set_hud(self.hud());
+                    self.mode.set_camera_turn(self.camera_turn());
                     self.apply_rules();
                     self.listen();
                     format!("story {n}")
@@ -420,7 +421,10 @@ impl App {
                     renderer.set_figures(figures);
                 }
             }
-            Key::PictureShape | Key::HudScale | Key::MinimapScale | Key::DrawDistance => self.mode.set_hud(self.hud()),
+            Key::InvertCameraY | Key::InvertEyeViewY => self.mode.set_camera_turn(self.camera_turn()),
+            Key::PictureShape | Key::HudScale | Key::MinimapScale | Key::MinimapAlone | Key::DrawDistance => {
+                self.mode.set_hud(self.hud())
+            }
             Key::FastForwardMode | Key::FastForwardSpeed | Key::FastForwardKey | Key::FastForwardButton => {
                 self.fast.set_config(fast::Config::of(&self.run));
             }
@@ -629,6 +633,7 @@ impl App {
         self.deck.previous_follow = None;
         self.deck.display_screen = None;
         self.mode.set_hud(self.hud());
+        self.mode.set_camera_turn(self.camera_turn());
         self.apply_rules();
         self.listen();
         self.iso = path;
@@ -1153,6 +1158,7 @@ impl App {
                 Some(fast::Speed::Times(_)) => "4x",
                 Some(fast::Speed::Max) => "max",
             };
+            trace.stages.menu_id = self.mode.menu_id();
             trace.stages.context =
                 if reading { "journal" } else { self.mode.motion_context().err().unwrap_or("field") };
             if submitted && trace.stages.context == "field" {
@@ -1215,7 +1221,7 @@ impl App {
         };
         if self.deck.rate == Some(deck::Rate::Smooth) && !self.deck.exact && steps > 0 {
             let scene = if regular && submitted {
-                self.mode.motion_scene().or_else(|| if self.deck.prism.gate { self.mode.gate_scene() } else { None })
+                self.mode.motion_scene().or_else(|| self.mode.menu_scene(self.deck.prism.gate, self.deck.prism.hud))
             } else {
                 None
             };
@@ -1441,6 +1447,15 @@ impl App {
     /// The HUD and the picture's margins in the window as it is.
     fn hud(&self) -> mode::Hud {
         self.screen.hud(self.win.as_ref().map_or(self.screen.window, |w| (w.config.width, w.config.height)))
+    }
+
+    /// Which views have the stick's up and down inverted, as the settings
+    /// have it.
+    fn camera_turn(&self) -> piney_world::camera::Turn {
+        piney_world::camera::Turn {
+            third_person: self.run.get(Key::InvertCameraY).as_bool(),
+            eye_view: self.run.get(Key::InvertEyeViewY).as_bool(),
+        }
     }
 
     fn present(&mut self, slot: Instant) {
@@ -3296,6 +3311,7 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
         watch: None,
     };
     app.mode.set_hud(app.hud());
+    app.mode.set_camera_turn(app.camera_turn());
     app.apply_rules();
     app.listen();
     // The console's lines typed, kept between runs in the build's folder.

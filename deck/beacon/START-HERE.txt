@@ -1,26 +1,24 @@
-Piney Deck • Beacon 1 • US Infection • Linux x86-64
-December 29, 2026
+Piney Deck • Beacon 2 • US Infection • Linux x86-64
+December 30, 2026
 
-Extract PineyDeck-Beacon60-Linux.tar.gz into a fresh directory.
-If you downloaded the GitHub branch ZIP, extract that first, then run
-    bash Unpack-Beacon.sh
-
-Open PineyDeckBeacon in Dolphin. Right-click inside, open a terminal and run
+Extract PineyDeck-Beacon2-Linux.tar.gz into a fresh directory.
+Open PineyDeckBeacon2 in Dolphin. Right-click inside, open a terminal and run
 
     bash PlayBeacon.sh Wide
 
 Keep your game data and test cards in place. The first run may take a few
-minutes to prepare data. It copies an earlier test card, preferring Ember.
-All three launchers share the new Beacon copy. Earlier cards stay separate.
+minutes to prepare data. It copies an earlier test card, preferring Beacon 1.
+All three launchers share the Beacon 2 copy. Earlier cards stay separate.
 
 One short run
-  1. Circle the three NPCs, facing them. If you expect speech but see none,
-     pause there for five seconds. Pan across the water.
-  2. At the Chaos Gate, leave Warp History highlighted through two bursts
-     of gold rings. Then move the menu selection.
-  3. In the field, pause near a flickering fixture. Turn slowly. Approach
-     and retreat from one distant object. In combat change targets, attack
-     and watch Protect Break, health bars and shadows.
+  1. From startup, watch the gate, then turn past the canal and warp out.
+     Mark after the hitch. Wait five seconds before moving.
+  2. Face the same outdoor light and slowly turn across it twice.
+  3. In combat, open a skill or item target menu. Keep one target for
+     a full pulse before switching. Watch the cursor during the cast.
+  4. If convenient, open a chest or pick up a field item and mark it.
+     Note the item and what opened on screen. If a footfall sounds late,
+     mark that separately and say if it led or followed the foot.
 
 Double-tap fast-forward just AFTER a problem and resume normal speed.
 Quit normally within 15 minutes of entering play. Send the new ZIP next to

@@ -154,6 +154,7 @@ hooks! {
     AreaMade,
     LineSaid,
     SignalSent,
+    AreaCleared,
 }
 
 /// `DungeonEntered` as `dungeon_entered`.
@@ -728,6 +729,9 @@ pub struct ExperienceGained {
     pub experience: i32,
     /// What the game gives.
     pub gained: i32,
+    /// What it gives one of their level who is in the party. Out of it they
+    /// get 60 % of that.
+    pub full: i32,
     pub by: EarnedBy,
 }
 
@@ -1444,6 +1448,14 @@ pub struct AreaMade {
     pub plan: Plan,
 }
 
+/// The last portal of a field, or of a dungeon with all its floors, has opened
+/// and is gone: the frame after the game puts up "all portals open". What came
+/// out of it is still to be fought. Nothing is taken from it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AreaCleared {
+    pub at: Option<Place>,
+}
+
 /// A field or a floor of a dungeon is being set up, and the rows of `enemyTbl`
 /// its portals draw from are chosen: three by the level and the element of the
 /// place, or by the story's area. The story's own foes there are not among
@@ -1463,7 +1475,8 @@ pub struct PortalOpened {
     pub at: Option<Place>,
     pub pos: Point,
     pub holds: Holds,
-    /// The portals of the field or the dungeon's room with this one.
+    /// The portals of the field, or of the dungeon with all its floors, with
+    /// this one.
     pub left: usize,
 }
 

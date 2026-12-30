@@ -21,6 +21,22 @@ pub struct EffSprites {
     effs: HashMap<(piney_data::keyed::Name, piney_data::keyed::Name, EffState), Option<Eff>>,
 }
 
+// Field maps use the same six flare names as towns in a different file.
+fn flare_slot(file: &str, effect: &str) -> Option<usize> {
+    if !matches!(file, "town_z" | piney_world::field::ambient::EFF_FILE) {
+        return None;
+    }
+    effect.strip_prefix("EFF_sflenz_")?.parse::<usize>().ok().filter(|n| (1..=6).contains(n))
+}
+
+#[test]
+fn flare_slots_are_scoped_to_their_source() {
+    assert_eq!(flare_slot("field_eff", "EFF_sflenz_1"), Some(1));
+    assert_eq!(flare_slot("town_z", "EFF_sflenz_6"), Some(6));
+    assert_eq!(flare_slot("field_eff", "EFF_sflenz_7"), None);
+    assert_eq!(flare_slot("other", "EFF_sflenz_1"), None);
+}
+
 impl EffSprites {
     /// The sprite's `ccEff`: `Init(chunk, 1)`, then what its owner did to
     /// it: PRIM's fog bit cleared (`+0x62 &= ~0x20`), the depth test off
@@ -96,11 +112,7 @@ impl EffSprites {
         if !lamp && !snow {
             crate::deck::anchor::ambient(s);
         }
-        let flare = if s.file == "town_z" {
-            s.eff.strip_prefix("EFF_sflenz_").and_then(|n| n.parse::<usize>().ok()).filter(|n| (1..=6).contains(n))
-        } else {
-            None
-        };
+        let flare = flare_slot(s.file, s.eff);
         if lamp || snow || s.cloud_slot.is_some() || flare.is_some() {
             // Mirror Eff::render's packet and sorting exactly. A culled flake
             // still consumes its place in the source batch.

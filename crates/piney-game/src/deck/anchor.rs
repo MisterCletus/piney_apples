@@ -130,7 +130,8 @@ fn weather(number: usize, kind: Kind, generator: u32, layer: i16, prim: &Prim) {
     });
 }
 pub fn flare(slot: usize, s: &piney_world::sprite::EffSprite, p: &Prim) {
-    weather(slot, Kind::Flare, u32::from(s.pattern), s.layer, p);
+    let field = u32::from(s.file == piney_world::field::ambient::EFF_FILE);
+    weather(slot, Kind::Flare, (field << 16) | u32::from(s.pattern), s.layer, p);
 }
 pub fn cloud(slot: usize, s: &piney_world::sprite::EffSprite, p: &Prim) {
     weather(slot, Kind::Cloud(s.pos), u32::from(s.pattern), s.layer, p);
@@ -355,6 +356,22 @@ impl Frames {
     }
     pub fn counts(&self) -> Counts {
         self.new.counts
+    }
+    // The skill target menu can animate its reticle on a frozen field.
+    // Never run the scene or effect matching paths for that menu.
+    pub fn targeting(&self, old: &Frame, new: &Frame, counts: &mut Counts) -> Option<Frame> {
+        if self.new.cursor.is_empty()
+            || old.field_mode
+            || new.field_mode
+            || (old.width, old.height) != (new.width, new.height)
+            || old.reads_previous()
+            || new.reads_previous()
+        {
+            return None;
+        }
+        let mut mid = new.clone();
+        cursor(&mut mid, &self.old.cursor, &self.new.cursor, true, counts);
+        (counts.cursor[2] > 0).then_some(mid)
     }
     pub fn has_samples(&self) -> bool {
         !self.new.samples.is_empty() || !self.new.cursor.is_empty() || !self.new.bubbles.is_empty()
@@ -762,6 +779,23 @@ mod tests {
             assert_eq!(first(&f, 0).x, 16.);
             assert_eq!(first(&f, 0).rgba.0[3], 70);
         }
+    }
+    #[test]
+    fn target_menu_keeps_unrelated_sprites_and_rejects_cuts() {
+        let mut samples = Frames::default();
+        let group = |x| Group { kind: cursor_sample::Kind::Cursor, id: 7, pieces: vec![quad(x, 80)] };
+        samples.old.cursor.push(group(12.));
+        samples.new.cursor.push(group(20.));
+        let mut f = Frame::new();
+        f.cmds.push(Cmd::Prim(quad(20., 80)));
+        f.cmds.push(Cmd::Prim(quad(40., 80)));
+        let mut c = Counts::default();
+        let mid = samples.targeting(&f, &f, &mut c).unwrap();
+        assert_eq!(first(&mid, 0).x, 16.);
+        assert_eq!(first(&f, 0).x, 20.);
+        assert_eq!(mid.cmds[1], f.cmds[1]);
+        f.field_mode = true;
+        assert!(samples.targeting(&f, &f, &mut Counts::default()).is_none());
     }
     #[test]
     fn bar_moves_as_a_unit_even_when_hp_changes() {

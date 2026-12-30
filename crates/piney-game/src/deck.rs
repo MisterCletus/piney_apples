@@ -176,6 +176,9 @@ impl History {
             return Err("new_scene");
         }
         let (old, new) = pair.ok_or("no_pair")?;
+        if scene.is_some_and(|s| s[0] == -65) {
+            return self.7.targeting(old, new, &mut self.3.anchors).map(|mid| (mid, 0, 0, 0)).ok_or("target_hold");
+        }
         if scene.is_some_and(|s| s[0] < 0) {
             return pose::gate(old, new, &mut self.3.gate_sample);
         }

@@ -55,11 +55,11 @@ if [[ -d "$store/pivot-profile/memcard/slot1" ]]; then preview="$store/pivot-pro
 if [[ -d "$store/shadow-profile/memcard/slot1" ]]; then preview="$store/shadow-profile"; fi
 if [[ -d "$store/scenery-profile/memcard/slot1" ]]; then preview="$store/scenery-profile"; fi
 kit=Beacon
-release='Beacon 1'
-for older in stride return orbit anchor ripple journal prism ember; do
+release='Beacon 2'
+for older in stride return orbit anchor ripple journal prism ember beacon; do
     if [[ -d "$store/$older-profile/memcard/slot1" ]]; then preview="$store/$older-profile"; fi
 done
-profile="$store/beacon-profile"
+profile="$store/beacon2-profile"
 cd -- "$root"
 message() {
     printf '%s\n' "$1" >&2
@@ -249,7 +249,7 @@ awk -f "$root/lib/timeline.awk" "$run/redraw.csv" > "$run/timeline.csv"
         awk -f "$root/lib/focus.awk" "$run/markers.csv" "$run/effects.csv" > "$run/focus.csv"
         awk -v data="$run/movement.csv" -f "$root/lib/orbit.awk" "$run/redraw.csv"
     fi
-    printf 'Build %s. Extra runtime texture budget %s MiB.\n' "$release (Toyz 2d55a49 + Deck changes)" "$PINEY_DECK_CACHE_MIB"
+    printf 'Build %s. Extra runtime texture budget %s MiB.\n' "$release (Toyz 728d134 + Deck changes)" "$PINEY_DECK_CACHE_MIB"
 } > "$run/summary.txt"
 cat "$run/summary.txt"
 

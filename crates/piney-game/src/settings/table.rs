@@ -52,6 +52,7 @@ pub enum Key {
     PictureShape,
     HudScale,
     MinimapScale,
+    MinimapAlone,
     DrawDistance,
     SmoothFar,
     ModTextures,
@@ -76,6 +77,8 @@ pub enum Key {
     Vibration,
     ControllerType,
     FieldCamera,
+    InvertCameraY,
+    InvertEyeViewY,
     LeftStickSensitivity,
     LeftStickDeadzone,
     RightStickSensitivity,
@@ -457,7 +460,7 @@ const fn pad_button(
 }
 
 /// Every setting, grouped by section.
-pub const TABLE: [Setting; 87] = [
+pub const TABLE: [Setting; 90] = [
     Setting::new(
         Key::Fullscreen,
         "fullscreen",
@@ -523,6 +526,19 @@ pub const TABLE: [Setting; 87] = [
         "The map in the top right corner, as a share of the HUD size, so it can be smaller than the party's panels.",
     )
     .flags(&[Flag::Takes("--minimap-scale", "N")])
+    .live(),
+    // Not the game's: the minimap's size is its own, not a share of the HUD's
+    // ([`crate::settings::Display::hud`]).
+    Setting::new(
+        Key::MinimapAlone,
+        "minimap_alone",
+        Section::Display,
+        Switch,
+        OFF,
+        "Minimap alone",
+        "The minimap's size is its own, not a share of the HUD size.",
+    )
+    .flags(&[Flag::Set("--minimap-alone", ON)])
     .live(),
 
     // Not the game's: the visibility distances' multiplier.
@@ -774,6 +790,28 @@ pub const TABLE: [Setting; 87] = [
         "Behind Kite, or through his eyes. L2 switches it in the game.",
     )
     .saved(offset::CAMERA_MODE, Width::Byte),
+    // Not the game's: its four schemes never turn up and down round
+    // ([`piney_world::camera::Turn`]).
+    Setting::new(
+        Key::InvertCameraY,
+        "invert_camera_y",
+        Section::Controls,
+        Switch,
+        OFF,
+        "Invert camera Y (3rd person)",
+        "Behind Kite, the right stick's up and down the other way round, and the mouse's: the tilt with controls B, the zoom with A.",
+    )
+    .live(),
+    Setting::new(
+        Key::InvertEyeViewY,
+        "invert_eye_view_y",
+        Section::Controls,
+        Switch,
+        OFF,
+        "Invert camera Y (1st person)",
+        "Through Kite's eyes (L2), the right stick's up and down the other way round, and the mouse's.",
+    )
+    .live(),
     Setting::new(
         Key::LeftStickSensitivity,
         "left_stick_sensitivity",

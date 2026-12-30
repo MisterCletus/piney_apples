@@ -13,6 +13,7 @@
 pub mod book;
 pub mod bubble_sample;
 pub mod chat_msg;
+pub mod class;
 pub mod ctrl;
 pub mod cursor_sample;
 pub mod desk;

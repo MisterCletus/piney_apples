@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory(prefix="clock test ") as temp:
  (src/'save').write_text('test')
  (preview/'settings.toml').write_text('custom')
  store=data/'piney-deck-clock'
- dst=store/'beacon-profile/memcard/slot1'
+ dst=store/'beacon2-profile/memcard/slot1'
  game=d/'lib/piney-game'
  build=d/'lib/piney-build'
  build.write_text("""#!/usr/bin/env python3
@@ -72,12 +72,12 @@ assert (Path(os.environ['PINEY_REDRAW_CSV']).parent.parent).name=='results'
 Path('args.json').write_text(json.dumps(sys.argv))
 r=Path(os.environ['PINEY_REDRAW_CSV'])
 with r.open('w') as f:
- print('start_us,interval_us,outside_redraw_us,game_steps,tick_draw_us,acquire_us,present_us,total_us,pose,models_interpolated,missed_slots,rigid_matches,handoff_wait_us,ready_us,finish_interval_us,canvas_gpu_us,model_draws,draws_with_nodes,snow_interpolated,speed,context,decision,step_us,interpolate_us,render_us,feedback_us,tick_cpu_us,slot_late_us,snow_visible,models_matched,arc_models,camera_turn_mdeg,camera_travel,npc_count,nearest_npc_xy,player_travel,no_partner,nonmutual,invalid_matrix,node_candidates,node_matched,shadow_passes,shadow_tris,shadow_width,shadow_height,shadow_changed,upload_hits,reserve_hits,reserve_saved_bytes,upload_new,upload_bytes,file_new,file_bytes,upload_expired,bypassed,evicted,budget_bytes,reserve_charged,reserve_payload,reserve_entries,upload_us,file_us,texture_bytes,ccs_bytes,pipelines,vertices,follow_target_step,retry_status,strict_matched,retry_matched,retry_static,retry_us,ff_presses,ff_mode,skin_recovered,skin_no_partner,skin_nonmutual,skin_invalid,shadow_casts,shadow_rebuilt,shadow_static,shadow_missing_or_duplicate,shadow_rejected,shadow_changed_passes,shadow_unpaired,shadow_us,partial_retry,camera_calls,line_hit,sphere_push,correction_units,final_radius,room_lights,light_draw_calls,light_again_calls,first_pattern,first_alpha4096,root_rejected,joint_rejected_draws,first_joint_model,first_joint_index,first_joint_reason,stride_eligible,stride_applied,player_dust_requests,player_dust_spawned,other_dust_spawned,area_kind,chip_x,chip_y,ground_tiles,covers,fading,terrain_ids,terrain_opacity,radius_delta,display_radius,return_candidate,return_applied,desired_distance,cleared_contact,target_travel,view_dot,line_poly,sphere_poly,sphere_offset,smoke_requests,npc_slots_moved,npc_max_step,chat_live,chat_slots_moved,chat_max_shift,glows_visible,glows_matched,glows_alpha,glows_motion,glows_applied,paw_seen,paw_paired,paw_changed,status_seen,status_paired,status_changed,cursor_seen,cursor_paired,cursor_changed,other_sprites,spell_runs,skill_starts,anchor_ambiguous,anchor_us,mac_anu_object_mask,skill_updates,effect_draws,circles,ring_seen,ring_paired,ring_changed,water_seen,water_paired,water_changed,chest_casts,chest_paired,chest_rebuilt,bubble_seen,bubble_paired,bubble_changed,pickup_seen,pickup_paired,pickup_changed,reflection_seen,reflection_paired,reflection_changed,ambient_requests,flare_requests,spark_requests,ambient_pairs,ambient_patterns,ambient_alpha,smoke_seen,smoke_paired,smoke_changed,cloud_seen,cloud_paired,cloud_changed,mist_seen,mist_paired,mist_changed,smoke_enter,smoke_leave,smoke_motion,smoke_alpha,smoke_active,smoke_oldest,smoke_max_life,smoke_fading,other_row_plus_one_1,other_row_plus_one_2,other_row_plus_one_3,other_row_plus_one_4,cast_foe_seen,cast_foe_ambiguous,cast_foe_alpha,cast_foe_unsafe,cast_foe_static,cast_foe_rebuilt,cast_dying_seen,cast_dying_ambiguous,cast_dying_alpha,cast_dying_unsafe,cast_dying_static,cast_dying_rebuilt,cast_npc_seen,cast_npc_ambiguous,cast_npc_alpha,cast_npc_unsafe,cast_npc_static,cast_npc_rebuilt,cast_object_seen,cast_object_ambiguous,cast_object_alpha,cast_object_unsafe,cast_object_static,cast_object_rebuilt,cast_party_seen,cast_party_ambiguous,cast_party_alpha,cast_party_unsafe,cast_party_static,cast_party_rebuilt,cast_other_seen,cast_other_ambiguous,cast_other_alpha,cast_other_unsafe,cast_other_static,cast_other_rebuilt,aim_seen,aim_paired,aim_changed,attack_seen,attack_paired,attack_changed,health_seen,health_paired,health_changed,broken_seen,broken_paired,broken_changed,protect_seen,protect_paired,protect_changed,chat_expired,chat_unlisted,chat_no_point,chat_layout,chat_window,chat_label,lens_seen,lens_paired,lens_changed,gate_seen,gate_paired,gate_material,gate_changed,field_pairs,field_alpha,field_uv,field_changed',file=f)
+ print('start_us,interval_us,outside_redraw_us,game_steps,tick_draw_us,acquire_us,present_us,total_us,pose,models_interpolated,missed_slots,rigid_matches,handoff_wait_us,ready_us,finish_interval_us,canvas_gpu_us,model_draws,draws_with_nodes,snow_interpolated,speed,context,decision,step_us,interpolate_us,render_us,feedback_us,tick_cpu_us,slot_late_us,snow_visible,models_matched,arc_models,camera_turn_mdeg,camera_travel,npc_count,nearest_npc_xy,player_travel,no_partner,nonmutual,invalid_matrix,node_candidates,node_matched,shadow_passes,shadow_tris,shadow_width,shadow_height,shadow_changed,upload_hits,reserve_hits,reserve_saved_bytes,upload_new,upload_bytes,file_new,file_bytes,upload_expired,bypassed,evicted,budget_bytes,reserve_charged,reserve_payload,reserve_entries,upload_us,file_us,texture_bytes,ccs_bytes,pipelines,vertices,follow_target_step,retry_status,strict_matched,retry_matched,retry_static,retry_us,ff_presses,ff_mode,skin_recovered,skin_no_partner,skin_nonmutual,skin_invalid,shadow_casts,shadow_rebuilt,shadow_static,shadow_missing_or_duplicate,shadow_rejected,shadow_changed_passes,shadow_unpaired,shadow_us,partial_retry,camera_calls,line_hit,sphere_push,correction_units,final_radius,room_lights,light_draw_calls,light_again_calls,first_pattern,first_alpha4096,root_rejected,joint_rejected_draws,first_joint_model,first_joint_index,first_joint_reason,stride_eligible,stride_applied,player_dust_requests,player_dust_spawned,other_dust_spawned,area_kind,chip_x,chip_y,ground_tiles,covers,fading,terrain_ids,terrain_opacity,radius_delta,display_radius,return_candidate,return_applied,desired_distance,cleared_contact,target_travel,view_dot,line_poly,sphere_poly,sphere_offset,smoke_requests,npc_slots_moved,npc_max_step,chat_live,chat_slots_moved,chat_max_shift,glows_visible,glows_matched,glows_alpha,glows_motion,glows_applied,paw_seen,paw_paired,paw_changed,status_seen,status_paired,status_changed,cursor_seen,cursor_paired,cursor_changed,other_sprites,spell_runs,skill_starts,anchor_ambiguous,anchor_us,mac_anu_object_mask,skill_updates,effect_draws,circles,ring_seen,ring_paired,ring_changed,water_seen,water_paired,water_changed,chest_casts,chest_paired,chest_rebuilt,bubble_seen,bubble_paired,bubble_changed,pickup_seen,pickup_paired,pickup_changed,reflection_seen,reflection_paired,reflection_changed,ambient_requests,flare_requests,spark_requests,ambient_pairs,ambient_patterns,ambient_alpha,smoke_seen,smoke_paired,smoke_changed,cloud_seen,cloud_paired,cloud_changed,mist_seen,mist_paired,mist_changed,smoke_enter,smoke_leave,smoke_motion,smoke_alpha,smoke_active,smoke_oldest,smoke_max_life,smoke_fading,other_row_plus_one_1,other_row_plus_one_2,other_row_plus_one_3,other_row_plus_one_4,cast_foe_seen,cast_foe_ambiguous,cast_foe_alpha,cast_foe_unsafe,cast_foe_static,cast_foe_rebuilt,cast_dying_seen,cast_dying_ambiguous,cast_dying_alpha,cast_dying_unsafe,cast_dying_static,cast_dying_rebuilt,cast_npc_seen,cast_npc_ambiguous,cast_npc_alpha,cast_npc_unsafe,cast_npc_static,cast_npc_rebuilt,cast_object_seen,cast_object_ambiguous,cast_object_alpha,cast_object_unsafe,cast_object_static,cast_object_rebuilt,cast_party_seen,cast_party_ambiguous,cast_party_alpha,cast_party_unsafe,cast_party_static,cast_party_rebuilt,cast_other_seen,cast_other_ambiguous,cast_other_alpha,cast_other_unsafe,cast_other_static,cast_other_rebuilt,aim_seen,aim_paired,aim_changed,attack_seen,attack_paired,attack_changed,health_seen,health_paired,health_changed,broken_seen,broken_paired,broken_changed,protect_seen,protect_paired,protect_changed,chat_expired,chat_unlisted,chat_no_point,chat_layout,chat_window,chat_label,lens_seen,lens_paired,lens_changed,gate_seen,gate_paired,gate_material,gate_changed,field_pairs,field_alpha,field_uv,field_changed,menu_id',file=f)
  for i in range(240):
   p='intermediate' if i%2 else 'original'
   mark=int(i in (100,115,200))
   which='toggle' if i==200 else 'hold' if mark else ''
-  print(f'{16684*i},16684,1000,{i%2},6000,80,500,15000,{p},30,0,17,5000,10000,{45000 if i==162 else 16684},8000,206,18,{90 if i%2 else 0},1x,field,midpoint,4000,1000,500,0,4800,9,98,190,160,2400,85,7,820,45,4,2,0,18,13,1,50,128,64,{i%2},9,1,1024,2,1200,1,1000,5,0,0,1073741824,65536,1024,1,5,3,2000000,500000,5,10000,6,{status},12,47,30,110,{mark},{which},2,3,1,1,7,5,1,0,1,1,0,452,1,1,1,0,21,800,4,1,0,12,1638,0,1,5,7,midpoint,1,0,1,1,0,1,17,16,113,6,2,s{i//8},a{i//4},800,800,580,{1},1950,1,2.3,0.99,90,91,8,2,5,6,1,1,2,4,3,2,1,1,2,1,{1},3,2,0,1,1,0,9,2,1,0,70,15,3,24,1,4,3,1,3,2,1,4,2,1,1,1,1,4,3,2,1,1,0,5,2,1,3,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1',file=f)
+  print(f'{16684*i},16684,1000,{i%2},6000,80,500,15000,{p},30,0,17,5000,10000,{45000 if i==162 else 16684},8000,206,18,{90 if i%2 else 0},1x,field,midpoint,4000,1000,500,0,4800,9,98,190,160,2400,85,7,820,45,4,2,0,18,13,1,50,128,64,{i%2},9,1,1024,2,1200,1,1000,5,0,0,1073741824,65536,1024,1,5,3,2000000,500000,5,10000,6,{status},12,47,30,110,{mark},{which},2,3,1,1,7,5,1,0,1,1,0,452,1,1,1,0,21,800,4,1,0,12,1638,0,1,5,7,midpoint,1,0,1,1,0,1,17,16,113,6,2,s{i//8},a{i//4},800,800,580,{1},1950,1,2.3,0.99,90,91,8,2,5,6,1,1,2,4,3,2,1,1,2,1,{1},3,2,0,1,1,0,9,2,1,0,70,15,3,24,1,4,3,1,3,2,1,4,2,1,1,1,1,4,3,2,1,1,0,5,2,1,3,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,-1',file=f)
 """)
  import hashlib
  cache_name="stride-v37-"+hashlib.sha256(build.read_bytes()).hexdigest()
@@ -164,33 +164,33 @@ with r.open('w') as f:
  latest=store/'journal-profile/memcard/slot1';latest.mkdir(parents=True)
  prism=store/'prism-profile/memcard/slot1';prism.mkdir(parents=True)
  (prism/'save').write_text('prism copy')
- ember=store/'ember-profile/memcard/slot1';ember.mkdir(parents=True)
- (ember/'save').write_text('ember copy')
- (store/'ember-profile/settings.toml').write_text('custom')
+ ember=store/'beacon-profile/memcard/slot1';ember.mkdir(parents=True)
+ (ember/'save').write_text('beacon copy')
+ (store/'beacon-profile/settings.toml').write_text('custom')
  a=run('PlayBeacon')
- assert dst.joinpath('save').read_text()=='ember copy'
+ assert dst.joinpath('save').read_text()=='beacon copy'
  assert all(k in a for k in ['--deck-gate','--deck-hud','--deck-field-fx','--deck-water-time','--deck-water-fine'])
  subprocess.run(['bash',str(d/'PlayVanilla.sh')],cwd=t,env={**env,'EXPECT_VANILLA':'1'},check=True,capture_output=True)
  for scale in '1234':
   a=run('PlayBeacon',('Shadows'+scale+'x','StockBubbles'),EXPECTED_SCALE=scale)
   assert '--deck-no-bubbles' in a
- assert (ember/'save').read_text()=='ember copy'
+ assert (ember/'save').read_text()=='beacon copy'
+ shutil.rmtree(store/'beacon2-profile')
  shutil.rmtree(store/'beacon-profile')
- shutil.rmtree(store/'ember-profile')
  (store/'prism-profile/settings.toml').write_text('custom')
  a=run()
  assert dst.joinpath('save').read_text()=='prism copy'
  dst.joinpath('save').write_text('ember progress')
  a=run('PlayBeacon')
  assert prism.joinpath('save').read_text()=='prism copy' and dst.joinpath('save').read_text()=='ember progress'
- shutil.rmtree(store/'beacon-profile')
+ shutil.rmtree(store/'beacon2-profile')
  shutil.rmtree(store/'prism-profile')
  (latest/'save').write_text('journal copy')
  (store/'journal-profile/settings.toml').write_text('custom')
  a=run()
  assert dst.joinpath('save').read_text()=='journal copy'
  assert latest.joinpath('save').read_text()=='journal copy'
- shutil.rmtree(store/'beacon-profile')
+ shutil.rmtree(store/'beacon2-profile')
  shutil.rmtree(store/'journal-profile')
  a=run()
  assert dst.joinpath('save').read_text()=='return copy'
@@ -214,10 +214,10 @@ with r.open('w') as f:
  assert start==set((d/'results').iterdir())
  assert (prior/'save').read_text()=='return copy'
  shutil.rmtree(store/'return-profile')
- shutil.rmtree(store/'beacon-profile')
+ shutil.rmtree(store/'beacon2-profile')
  a=run()
  assert dst.joinpath('save').read_text()=='stride copy'
- shutil.rmtree(store/'beacon-profile')
+ shutil.rmtree(store/'beacon2-profile')
  shutil.rmtree(store/'stride-profile')
  a=run()
  assert '--deck-steady'  in a and '--deck-motion' in a and dst.joinpath('save').read_text()=='scenery copy' and (store/cache_name/'infection.disc').read_text()=='upgraded'
@@ -231,25 +231,25 @@ with r.open('w') as f:
  run('PlayControl')
  run('PlayBeacon')
  assert (pivot/'save').read_text()=='pivot copy'
- shutil.rmtree(store/'beacon-profile')
+ shutil.rmtree(store/'beacon2-profile')
  assert scenery.joinpath('save').read_text()=='scenery copy'
  shutil.rmtree(store/'scenery-profile')
  run()
  assert dst.joinpath('save').read_text()=='shadow copy'
- shutil.rmtree(store/'beacon-profile')
+ shutil.rmtree(store/'beacon2-profile')
  assert shadow.joinpath('save').read_text()=='shadow copy'
  shutil.rmtree(store/'shadow-profile')
  run()
  assert dst.joinpath('save').read_text()=='pivot copy'
- shutil.rmtree(store/'beacon-profile')
+ shutil.rmtree(store/'beacon2-profile')
  shutil.rmtree(store/'pivot-profile')
  run()
  assert dst.joinpath('save').read_text()=='newest'
- shutil.rmtree(store/'beacon-profile')
+ shutil.rmtree(store/'beacon2-profile')
  shutil.rmtree(store/'cache-profile')
  run()
  assert dst.joinpath('save').read_text()=='newer'
- shutil.rmtree(store/'beacon-profile')
+ shutil.rmtree(store/'beacon2-profile')
  shutil.rmtree(store/'profile')
  run()
  assert dst.joinpath('save').read_text()=='test'

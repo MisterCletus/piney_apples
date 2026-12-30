@@ -108,7 +108,8 @@ disc: [tables.md](tables.md#a-row-by-a-name)), **Buckler** (a round shield, a pi
 is seen on whoever wears it: [the same page](models.md#armour-that-is-seen)), **Straw hats** (a model made in
 Blender beside the game's: [the same page](models.md#a-hat-a-pair-of-wings)), **Good manners** (Kite
 bows, by a movement made in Blender: [moves.md](moves.md)), **Other schools** (Kite moves as one of another
-class, by a setting: [the same page](moves.md#sets-chosen-while-the-game-runs)), **Backwards gate** (a file of the disc, by a patch:
+class, by a setting: [the same page](moves.md#sets-chosen-while-the-game-runs); or is made one, from
+PERSONAL: [classes.md](classes.md)), **Backwards gate** (a file of the disc, by a patch:
 [files.md](files.md)), **Town names** (the Chaos Gate's rows with the towns' own names: the game's
 words changed and no script, [tables.md](tables.md)). Three the port brings itself: **Cut scene models**, which draws
 six people as the cut scenes have them, **Back to Lia Fail**, a sixth town at Quarantine's
@@ -309,7 +310,7 @@ remembers it for another hook. [rules.md](rules.md) says of each hook exactly wh
 | `level_gained` | a character has gained a level | `member`, 0 for Kite; `level`, the one reached; `at` |
 | `story_ended` | an event of the story is over | `event`, its number; `at` |
 | `infection_moved` | Kite's infection went up or down | `from`, `to`, in per cent; `by`, `{ what = "Drain", skill }` or `"Felled"` |
-| `experience_gained` | a character is about to be given experience, for one foe | `member`, 0 for Kite; `in_party`; `level`; `experience`, what they have of the 1000 to the next level; `gained`, what the game gives; `by`, `{ what = "Felled", level }`, the foe's level |
+| `experience_gained` | a character is about to be given experience, for one foe | `member`, 0 for Kite; `in_party`; `level`; `experience`, what they have of the 1000 to the next level; `gained`, what the game gives; `full`, what it gives one of their level who is in the party (out of it they get 60 % of that); `by`, `{ what = "Felled", level }`, the foe's level |
 | `action_button` | the game reads the action button, every frame on which Kite is free to act | `pushed`, on this frame; `held`; `target`, nothing or `{ at, in_reach }`, `at` as `operate` has its `target`, or `{ what = "Foe", boss, row }`; `busy`, a blow of his still runs; `in_battle` |
 | `wall_met` | a wall is in Kite's way, every frame it is | `on` (`"Town"`, `"Field"`, `"Dungeon"`); `from`, where he is, `to`, where his step would end, and `instead`, where the wall makes it end, each a list of x and y; `in_battle` |
 | `item_named` | a menu is about to draw an item's name, every frame | `menu`; `item`; `greyed`; `member`, on one member's page; `worn`; `wearers`, a list of `{ member, weapon, weight, worn }`; `bag`, a list of items |
@@ -331,6 +332,7 @@ remembers it for another hook. [rules.md](rules.md) says of each hook exactly wh
 | `area_made` | three keywords are made into an area: as the Chaos Gate shows it, and again as the party goes there | `area`, `{ server, words, field }`; `plan`, what they make: [areas.md](areas.md) |
 | `foes_chosen` | a field or a floor is set up, and the foes its portals draw from are chosen | `at`, the place; `level`, the area's; `foes`, their rows of the game's table: [encounters.md](encounters.md) |
 | `portal_opened` | the player comes near a portal and it begins to open, once for each | `at`; `pos`, `{ x, y, z }`; `holds`, what is in it; `left`, how many there are with it: [encounters.md](encounters.md#what-a-portal-brings-out) |
+| `area_cleared` | the last portal of a field, or of a dungeon with all its floors, has opened. What came out of it is still to be fought | `at`: [encounters.md](encounters.md#what-a-portal-brings-out) |
 | `spot_entered` | the player has come into the circle round a spot or a person of this mod's own. No other mod is told | `who`, its name for them; `at`: [spots.md](spots.md) |
 | `spot_left` | they have left it again | `who`, `at` |
 | `line_said` | someone begins to say something: a window of speech opens or goes on, or a balloon opens over a head. Not a help text, nor a window that tells of something | `speaker`, by name; `text`; `line`, what a recording of it is named after; `voiced`, whether the game has a voice for it; `balloon`: [voices.md](voices.md) |
@@ -448,6 +450,7 @@ the log says so.
 | `part(member)` | anywhere | they leave the party |
 | `unharmed(member, on)` | anywhere | this one of the party is kept at their most HP and SP, and gets up at once where a blow took more than that, until `unharmed(member, false)`. It is not in the save: ask again at `arrived` |
 | `scale_harm({ by, on, percent })` | anywhere | what these do to those is so much of what the game says, until told otherwise: `by` and `on` are `"Party"`, `"Foes"`, a character's number or left out for anybody, and `by` can be `"Poison"` ([blows.md](blows.md#how-much-harm-is-done)) |
+| `set_class(member, class, weapon)` | anywhere | this character is of this class from now on, in the save: `"twin_blade"`, `"blademaster"`, `"heavy_blade"`, `"heavy_axeman"`, `"long_arm"` or `"wavemaster"`, with the weapon of this row of its list, or with `nil` the best of it they carry ([classes.md](classes.md)) |
 | `move_as(member, set)` | anywhere | this character moves by a set of movements of a mod's, a folder in its `moves`, until `move_as(member, nil)` or the rule is off ([moves.md](moves.md#sets-chosen-while-the-game-runs)). It is not in the save: say it at `settings_changed` |
 | `scale_pace({ who, percent })` | anywhere | plain attacks of `"Party"`, `"Foes"`, a character by number or everybody are swung so much faster or slower, from 25 to 400 ([blows.md](blows.md#how-fast-it-is-swung)) |
 | `harm(whom, hp)` | `blow_landed` | the one whose blow it was, `"by"`, or the one it met, `"on"`, loses so much HP, as by a blow of the other's |
@@ -488,7 +491,7 @@ which comes after that ([menus.md](menus.md#rows-of-the-moment)).
 | `bag(member)` | what a character carries, a list of `{ cat, id, count }`, without the key items |
 | `item_count(member, cat, id)` | how many of an item they carry; `cat` 15 for a key item |
 | `room_for(member, cat, id)` | how many more of an item they can be given: what is left of the game's 99, or of a `carry_limit` ([carrying.md](carrying.md#whether-there-is-room)) |
-| `character(member)` | `{ id, address, level, experience, gold, friendship, stats, worn }`: `address`, whether Kite has their member address; `stats`, by the names `raise` takes; `worn`, a list of `{ cat, id }`, the weapon first. Nothing for one the disc does not have |
+| `character(member)` | `{ id, address, class, level, experience, gold, friendship, stats, worn }`: `address`, whether Kite has their member address; `class`, by the names `set_class` takes; `stats`, by the names `raise` takes; `worn`, a list of `{ cat, id }`, the weapon first. Nothing for one the disc does not have |
 | `gold()` | Kite's gold |
 | `play_time()` | how long the player has played, in seconds with their fractions, as the save counts it: on in every menu and scene, up to 999 hours, 59 minutes and 59 seconds. For what is to last a while, keep what it said and take that from what it says now |
 | `party()` | who is in the party, by their numbers, 0 for Kite first; one who comes with the next place too |

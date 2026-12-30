@@ -2,7 +2,7 @@
 
 > **Steam Deck · [Play Beacon](deck/beacon/START-HERE.txt) · [60 FPS measurements and test plan](deck/beacon/README.md) · [Timeline and roadmap](deck/TIMELINE.md) · [Project philosophy](PHILOSOPHY.md)**
 >
-> **December 29, 2026** — Beacon 1 tests targeting, Chaos Gate rings and field effects on Toyz 2d55a49. Includes Vanilla and Enhanced launchers. [Linux kit](https://github.com/MisterCletus/piney_apples/tree/beacon-1-linux) · Download that branch as a ZIP, extract it and run `bash Unpack-Beacon.sh`. The instructions below cover upstream.
+> **December 30, 2026** — Beacon 2 is a fork-only test of field flares and targeting on Toyz v0.1.19. [Separate upstream changes](deck/TIMELINE.md) · [Test notes](deck/beacon/README.md). The instructions below cover upstream.
 
 A native port of the four .hack games for the PlayStation 2 (CyberConnect2 /
 Bandai, 2002-2003): .hack//Infection, .hack//Mutation, .hack//Outbreak and

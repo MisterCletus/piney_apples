@@ -1,10 +1,20 @@
 # Steam Deck progress
 
-**December 29, 2026 · US .hack//Infection · 3× render scale**
+**December 30, 2026 · US .hack//Infection · 3× render scale**
 
 [Beacon test and measurements](beacon/README.md) · [Ember test and measurements](ember/README.md) · [Prism test and measurements](prism/README.md) · [Journal test](journal/README.md) · [Run Ripple](ripple/START-HERE.txt) · [Anchor results](ripple/README.md) · [Anchor](anchor/README.md) · [Run Orbit](orbit/START-HERE.txt) · [Orbit test notes](orbit/README.md) · [Test camera return](stride/RETURN.md) · [Run Stride](stride/README.md) · [Scenery measurements](stride/FINDINGS.md) · [Pivot measurements](shadow/PIVOT.md) · [Earlier experiments](../DECK.md) · [Development principles](../PHILOSOPHY.md)
 
 The first Deck photo showed **20 FPS and 49.2 ms** in Mac Anu. Dropping from 3× to 1× looked worse and felt about the same. The Stride Control run had **zero missed presentation slots in normal-speed field play**, yet the tester could still see occasional judder. The photo measured Gamescope output. The traces measure the application's submissions. They answer different questions.
+
+## December 30 · Split for upstream review
+
+[Beacon 2 notes and measurements](beacon/README.md) cover the three Beacon 1 runs. Beacon 2 is a fork-only experiment on v0.1.19. Keep the journal, CSVs, test switches, kit history and controls here.
+
+1. [Borrow the rewind frame](https://github.com/MisterCletus/piney_apples/tree/review-rewind) independently on main.
+2. [Pace presentation](https://github.com/MisterCletus/piney_apples/tree/review-paced-clock) on main with Smooth motion off by default, no new flag.
+3. Coordinate transient engine draw identities with Toyz before extracting model and camera poses onto the clock. Verify unchanged original pictures and exact fallback on ambiguous matches.
+4. Review the texture reserve separately. The three runs restored 41 uploads totaling 2.5625 MiB. These counts do not establish a need for a 1 GiB reserve or an FPS benefit.
+5. Review snow, shadows, lamps, water, HUD and gate separately after each is stable. Journal belongs in a separate proposal. Keep detailed per-feature toggles in the fork.
 
 ## Beacon 1 · December 29
 

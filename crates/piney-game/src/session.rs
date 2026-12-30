@@ -122,6 +122,9 @@ pub struct Session {
     /// Not the game's: the rules' switches and settings ([`Mode::set_rules`]),
     /// handed to the stage's save state every frame.
     rules: piney_rules::Config,
+    /// Not the game's: which views have the stick's up and down inverted
+    /// ([`Mode::set_camera_turn`]), handed to the area every frame.
+    camera_turn: piney_world::camera::Turn,
     /// Not the game's: the player's controls ([`Mode::set_hands`]), kept in
     /// no state: what the rules have the buttons shown as is told of them
     /// each frame.
@@ -329,6 +332,7 @@ impl Session {
             hud: crate::mode::Hud::default(),
             wide: false,
             rules: piney_rules::Config::default(),
+            camera_turn: Default::default(),
             hands: Default::default(),
             rule_lines: Vec::new(),
             looks: piney_render::Looks::default(),
@@ -521,6 +525,7 @@ impl Session {
         match &mut self.stage {
             Stage::Area(a) => {
                 a.set_hud(self.hud);
+                a.set_camera_turn(self.camera_turn);
                 a.set_sys_frames(self.sys_frames);
             }
             Stage::Desktop(d) => d.set_sys_frames(self.sys_frames),
@@ -761,6 +766,10 @@ impl Mode for Session {
         self.rules.clone_from(config);
     }
 
+    fn set_camera_turn(&mut self, turn: piney_world::camera::Turn) {
+        self.camera_turn = turn;
+    }
+
     fn set_hands(&mut self, hands: &piney_rules::sign::Hands) {
         self.hands.clone_from(hands);
     }
@@ -887,22 +896,22 @@ impl Mode for Session {
         Some(([x, y], count, closest.is_finite().then(|| closest.sqrt().round() as u32)))
     }
 
-    // Gate pages animate the world while ordinary field interpolation is
-    // suspended. Use a distinct scene key per page, including on return.
-    fn gate_scene(&self) -> Option<crate::deck::Scene> {
+    fn menu_id(&self) -> i32 {
+        if let Stage::Area(a) = &self.stage { a.ui().menu_type() } else { -1 }
+    }
+    // A different scene key on each page and on return to the field.
+    fn menu_scene(&self, gate: bool, hud: bool) -> Option<crate::deck::Scene> {
         let Stage::Area(a) = &self.stage else { return None };
         if self.motion_context() != Err("menu") || a.scene_change().is_some() || self.archive().is_some() {
             return None;
         }
         let menu = a.ui().menu_type();
-        if !matches!(menu, 28 | 57..=61) {
-            return None;
-        }
         let s = a.world().scene();
-        if s.area != 0 {
-            return None;
+        match menu {
+            65 if hud && matches!(s.area, 1 | 2) => Some([-65, s.server, s.area, s.field, s.dungeon, s.floor]),
+            28 | 57..=61 if gate && s.area == 0 => Some([-menu, s.server, s.town, s.field, s.dungeon, s.floor]),
+            _ => None,
         }
-        Some([-menu, s.server, s.town, s.field, s.dungeon, s.floor])
     }
     fn motion_context(&self) -> Result<crate::deck::Scene, &'static str> {
         if self.loading.is_some() {
