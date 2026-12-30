@@ -10,9 +10,9 @@ The first Deck photo showed **20 FPS and 49.2 ms** in Mac Anu. Dropping from 3×
 
 [Beacon 2 notes and measurements](beacon/README.md) cover the three Beacon 1 runs. Beacon 2 is a fork-only experiment on v0.1.19. Keep the journal, CSVs, test switches, kit history and controls here.
 
-1. [Borrow the rewind frame](https://github.com/MisterCletus/piney_apples/tree/review-rewind) independently on main.
-2. [Pace presentation](https://github.com/MisterCletus/piney_apples/tree/review-paced-clock) on main with Smooth motion off by default, no new flag.
-3. Coordinate transient engine draw identities with Toyz before extracting model and camera poses onto the clock. Verify unchanged original pictures and exact fallback on ambiguous matches.
+1. [Borrow the rewind frame (PR #123)](https://github.com/Toyz/piney_apples/pull/123) — merged December 30 as `905bce6`. All three post-merge workflows on main passed.
+2. [Pace presentation (PR #124)](https://github.com/Toyz/piney_apples/pull/124) — open for upstream review; Smooth motion off by default, no new flag. At this check the upstream CI, launcher and licences workflows require approval.
+3. **Next test build: transient draw identities.** Adopt [Toyz's proposed draw keys](https://github.com/Toyz/piney_apples/pull/121#issuecomment-8213596067) as soon as his implementation is available. Sync upstream and adapt model/camera interpolation to the engine's actor, map-object and particle identities where provided. Keys must survive across adjacent pictures of the same object, distinguish recycled slots and stay outside saved state. Keep the stock picture on missing, ambiguous or discontinuous keys. Compare match coverage, false matches, CPU draw-matching cost and visible motion at the Mac Anu NPC corner against Beacon 2; remove superseded heuristics only after verification. As of December 30 the identifiers are proposed, not present on main.
 4. Review the texture reserve separately. The three runs restored 41 uploads totaling 2.5625 MiB. These counts do not establish a need for a 1 GiB reserve or an FPS benefit.
 5. Review snow, shadows, lamps, water, HUD and gate separately after each is stable. Journal belongs in a separate proposal. Keep detailed per-feature toggles in the fork.
 
