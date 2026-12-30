@@ -123,6 +123,8 @@ impl Session {
     }
 
     pub(super) fn enter_world(&mut self, mut state: SaveState, vm: Option<Vm>, faded: bool) -> Result<Stage, String> {
+        use piney_world::deck_probe::{SetupPhase, phase};
+        let disc_setup = phase(SetupPhase::DiscSetup);
         self.restock(&mut state);
         let mut disc = crate::open_disc(&self.env.iso).map_err(|e| format!("{}: {e}", self.env.iso.display()))?;
         let scene = self.carry.scene;
@@ -131,10 +133,14 @@ impl Session {
         // and world_man read it there); a power-on one stands in.
         let mut carry = std::mem::replace(&mut self.carry, Carry::power_on(self.env.volume));
         carry.state = state;
+        drop(disc_setup);
+        let world_total = phase(SetupPhase::WorldTotal);
         let world = World::enter(&mut disc, self.env.archive.clone(), carry, at).map_err(|(e, carry)| {
             self.carry = *carry;
             format!("area {} town {} field {} dungeon {}: {e}", scene.area, scene.town, scene.field, scene.dungeon)
         })?;
+        drop(world_total);
+        let _mode = phase(SetupPhase::Mode);
         let mut a = self.env.area(world, vm)?;
         a.set_card(self.env.card.as_deref(), self.card_position);
         self.tell_scene(a.save());
@@ -159,6 +165,7 @@ impl Session {
     /// plays instead of any card.
     pub(super) fn put_up_load_disp(&mut self) {
         use crate::host::loaddisp::{LoadDisp, kind};
+        let _phase = piney_world::deck_probe::phase(piney_world::deck_probe::SetupPhase::LoadCard);
         let no_field = self.carry.world_man.no_field();
         (self.at_load, self.load_started) = (false, false);
         let v = self.env.volume;

@@ -5,6 +5,7 @@ pub(crate) mod glow;
 pub(crate) mod journal;
 mod pose;
 mod prism;
+pub(crate) use prism::WaterLayer;
 pub(crate) mod snow;
 
 // Reuse the renderer's own scissor/position adjustment. Capture occurs
@@ -339,9 +340,7 @@ impl Clock {
     }
 
     pub fn detail(&self, frame: &mut piney_render::Frame) {
-        if self.prism.fine {
-            prism::resolution(frame);
-        }
+        prism::detail(frame, self.prism);
         if self.original_detail {
             for cmd in &mut frame.cmds {
                 if let piney_render::Cmd::Model(m) = cmd {

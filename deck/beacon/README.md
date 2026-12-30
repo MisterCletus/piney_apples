@@ -1,10 +1,23 @@
-# Beacon 2 • Linux test build
+# Beacon 3 (Canal) • Linux test build
 
 [Start here](START-HERE.txt) · [Fork roadmap](https://github.com/MisterCletus/piney_apples/blob/beacon-lab/deck/TIMELINE.md)
 
-Based on Toyz v0.1.19, `728d1348a72bf567669c91de8858780a623d4b00`. The player provides US Infection data and an earlier test card. The first run copies the newest available test profile by kit generation, preferring Beacon 1. All three launchers share that new copy.
+Based on Toyz main `905bce6b88da8972785106d2fa661ddb3f491e77` (rewind fix merged). The player provides US Infection data and an earlier test card. The first run copies the newest available test profile by kit generation, preferring Beacon 2. All three launchers share that new copy.
 
-## Changes in the test build
+## Beacon 3: water isolation and transition tracing
+
+The Beacon 2 recording supplied December 30 showed 22,247 normal-speed field submissions after warmup (10,975 interpolated; 11,119 originals; 129 repeats; 24 other). Nearly all measured field turns received a midpoint (3,250/3,251). No timed canvas draw out of 31,497 exceeded the 16.683 ms slot. All 33 missed normal-speed field slots occurred at 633.5–634.5 s, roughly one minute after the final marker, during the reported idle interval; there were zero before that interval. Visible water, sconces, pickups and combat judder can therefore remain even when submissions are timely. This is not proof of actual display cadence.
+
+- Default motion and water stay as in Beacon 2. `WaterHD` requests a 2048×2048 virtual reflection grid (4× the existing 512×512 per axis, 16× original 128×128 per axis). `WaterLinear` requests linear sampling of all three wat1 layers. It cannot invent missing texture detail; the reflection is sampled from the existing scene buffer.
+- `ReflectionOnly` and `ScrollOnly` isolate the reflection and authored scrolling layers. Use only for diagnosis. All changes are opt-in and modify presentation commands only. Vanilla retains stock behavior.
+- 1,037 accepted reflection pairs yielded no changed UVs; 6,482 scroll changes were recorded. That may involve camera movement, quantized UVs or pair rejection, not raw GPU throughput. Hold the same view, compare the two layer groups independently.
+- New per-redraw time scopes cover scene leaving, routing, loading card, disc/restock, world assembly, geometry, actor look loading, map setup, UI mode construction, menu task and world step. `setup.csv` extracts setup rows and expensive task timings. World total includes geometry, actor load and map scopes; do not add them again. Timing is CPU wall time, not I/O time or GPU time. Some smaller work falls between scopes; town geometry includes the whole town constructor. No input transcripts or disc content.
+- 125.342 s warp: 187.31 ms game step. 556.474/562.830/564.615 s transitions: 188.10/219.76/195.01 ms game steps. Existing traces do not resolve the internal cost; profile rather than hiding setup under the interpolation clock.
+- Item pickups coincide with original-rate modal pages (29, 43, chest 32). The last food pickup (645.012–646.597 s) passes through 43 and 29: 47 original menu frames and 47 repeats. The surrounding five seconds have zero missed slots, max game step 4.741 ms and max measured canvas draw 9.729 ms. This is evidence of a visible cadence boundary, not of a throughput stall. The logs do not encode item names. Keep the authored pause and reward behavior; identify expensive menu/UI work versus a visible half-rate boundary. Skill / death and health-bar motion still need direct visual checks.
+- Outdoor field sconces remain open: the sun-flare matcher runs, but does not identify the flame fixture. No assumption that the two share an animation.
+- Temporary stable draw identities remain the priority for reducing match cost and ambiguity once Toyz publishes them. They are not yet on main. No extra enhancement is proposed upstream here.
+
+## Retained from Beacon 2
 
 - Recognize field flares from field_eff as well as town_z. Distinguish their source in the matching key. The six flare sprites represent sun glare. A field fixture may use different art.
 - Allow matching overhead groups on consecutive ticks within the skill and item targeting page (65). Only the matching HUD moves. Skip page changes, feedback frames and target changes. The game keeps its targeting, damage, sound, controls and timing.
@@ -46,6 +59,8 @@ Use `bash PlayBeacon.sh Wide`. The enhanced and Control launches default to 3× 
 | NoHUD, NoGate, NoFieldFX | Disable each new motion experiment independently. HUD stays visible. |
 | StockBubbles | Keep original speech motion. Leave pickup and water changes enabled. |
 | FineOnly, TimeOnly, StockWater | Use just the higher canal resolution, just reflection timing, or neither Prism addition. |
+| WaterHD, WaterLinear | Higher virtual reflection sampling grid and linear water filtering, respectively. Optional and independent. |
+| ReflectionOnly, ScrollOnly | Render only the selected canal layer group. Diagnostic only. |
 | OwnersOnly, SmokeOnly | Turn off Ember smoke or owner matching, respectively. |
 | 1, 2, 3 | Set main render scale independently of shadows. |
 | NoLog | Skip performance recording and the results ZIP. |

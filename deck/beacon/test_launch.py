@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory(prefix="clock test ") as temp:
  (src/'save').write_text('test')
  (preview/'settings.toml').write_text('custom')
  store=data/'piney-deck-clock'
- dst=store/'beacon2-profile/memcard/slot1'
+ dst=store/'beacon3-profile/memcard/slot1'
  game=d/'lib/piney-game'
  build=d/'lib/piney-build'
  build.write_text("""#!/usr/bin/env python3
@@ -167,15 +167,20 @@ with r.open('w') as f:
  ember=store/'beacon-profile/memcard/slot1';ember.mkdir(parents=True)
  (ember/'save').write_text('beacon copy')
  (store/'beacon-profile/settings.toml').write_text('custom')
+ older2=store/'beacon2-profile/memcard/slot1';older2.mkdir(parents=True)
+ (older2/'save').write_text('beacon2 copy')
+ (store/'beacon2-profile/settings.toml').write_text('custom')
  a=run('PlayBeacon')
- assert dst.joinpath('save').read_text()=='beacon copy'
+ assert dst.joinpath('save').read_text()=='beacon2 copy'
  assert all(k in a for k in ['--deck-gate','--deck-hud','--deck-field-fx','--deck-water-time','--deck-water-fine'])
  subprocess.run(['bash',str(d/'PlayVanilla.sh')],cwd=t,env={**env,'EXPECT_VANILLA':'1'},check=True,capture_output=True)
  for scale in '1234':
   a=run('PlayBeacon',('Shadows'+scale+'x','StockBubbles'),EXPECTED_SCALE=scale)
   assert '--deck-no-bubbles' in a
  assert (ember/'save').read_text()=='beacon copy'
+ assert (older2/'save').read_text()=='beacon2 copy'
  shutil.rmtree(store/'beacon2-profile')
+ shutil.rmtree(store/'beacon3-profile')
  shutil.rmtree(store/'beacon-profile')
  (store/'prism-profile/settings.toml').write_text('custom')
  a=run()
@@ -183,14 +188,14 @@ with r.open('w') as f:
  dst.joinpath('save').write_text('ember progress')
  a=run('PlayBeacon')
  assert prism.joinpath('save').read_text()=='prism copy' and dst.joinpath('save').read_text()=='ember progress'
- shutil.rmtree(store/'beacon2-profile')
+ shutil.rmtree(store/'beacon3-profile')
  shutil.rmtree(store/'prism-profile')
  (latest/'save').write_text('journal copy')
  (store/'journal-profile/settings.toml').write_text('custom')
  a=run()
  assert dst.joinpath('save').read_text()=='journal copy'
  assert latest.joinpath('save').read_text()=='journal copy'
- shutil.rmtree(store/'beacon2-profile')
+ shutil.rmtree(store/'beacon3-profile')
  shutil.rmtree(store/'journal-profile')
  a=run()
  assert dst.joinpath('save').read_text()=='return copy'
@@ -198,6 +203,10 @@ with r.open('w') as f:
  for flag,ft,tm in [('',True,True),('FineOnly',True,False),('TimeOnly',False,True),('StockWater',False,False)]:
   a=run('PlayBeacon',('Wide',flag) if flag else ('Wide',))
   assert ('--deck-water-fine' in a)==ft and ('--deck-water-time' in a)==tm
+ for flags,expected in [(('WaterHD','WaterLinear'),('--deck-water-hd','--deck-water-linear')), (('ReflectionOnly',),('--deck-water-reflection-only',)), (('ScrollOnly',),('--deck-water-scroll-only',))]:
+  a=run('PlayBeacon',flags)
+  assert all(flag in a for flag in expected)
+  assert all(flag not in a for flag in ('--deck-water-hd','--deck-water-linear','--deck-water-reflection-only','--deck-water-scroll-only') if flag not in expected)
  a=run('PlayControl')
  assert '--deck-journal' in a and '--deck-hud' not in a and '--deck-gate' not in a and '--deck-owners' in a and '--deck-ember' in a and '--deck-water-fine' in a and '--deck-water-time' in a
  a=run('PlayBeacon',('Wide',))
@@ -214,10 +223,10 @@ with r.open('w') as f:
  assert start==set((d/'results').iterdir())
  assert (prior/'save').read_text()=='return copy'
  shutil.rmtree(store/'return-profile')
- shutil.rmtree(store/'beacon2-profile')
+ shutil.rmtree(store/'beacon3-profile')
  a=run()
  assert dst.joinpath('save').read_text()=='stride copy'
- shutil.rmtree(store/'beacon2-profile')
+ shutil.rmtree(store/'beacon3-profile')
  shutil.rmtree(store/'stride-profile')
  a=run()
  assert '--deck-steady'  in a and '--deck-motion' in a and dst.joinpath('save').read_text()=='scenery copy' and (store/cache_name/'infection.disc').read_text()=='upgraded'
@@ -231,25 +240,25 @@ with r.open('w') as f:
  run('PlayControl')
  run('PlayBeacon')
  assert (pivot/'save').read_text()=='pivot copy'
- shutil.rmtree(store/'beacon2-profile')
+ shutil.rmtree(store/'beacon3-profile')
  assert scenery.joinpath('save').read_text()=='scenery copy'
  shutil.rmtree(store/'scenery-profile')
  run()
  assert dst.joinpath('save').read_text()=='shadow copy'
- shutil.rmtree(store/'beacon2-profile')
+ shutil.rmtree(store/'beacon3-profile')
  assert shadow.joinpath('save').read_text()=='shadow copy'
  shutil.rmtree(store/'shadow-profile')
  run()
  assert dst.joinpath('save').read_text()=='pivot copy'
- shutil.rmtree(store/'beacon2-profile')
+ shutil.rmtree(store/'beacon3-profile')
  shutil.rmtree(store/'pivot-profile')
  run()
  assert dst.joinpath('save').read_text()=='newest'
- shutil.rmtree(store/'beacon2-profile')
+ shutil.rmtree(store/'beacon3-profile')
  shutil.rmtree(store/'cache-profile')
  run()
  assert dst.joinpath('save').read_text()=='newer'
- shutil.rmtree(store/'beacon2-profile')
+ shutil.rmtree(store/'beacon3-profile')
  shutil.rmtree(store/'profile')
  run()
  assert dst.joinpath('save').read_text()=='test'

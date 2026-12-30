@@ -803,24 +803,66 @@ mod tests {
             );
             scene(vec![c])
         };
-        for fine in [false, true] {
+        for size in [128, 512, 2048] {
             for time in [false, true] {
                 let mut old = make(20);
                 let input = make(36);
                 let mut mid = input.clone();
-                if fine {
-                    prism::resolution(&mut old);
-                    prism::resolution(&mut mid);
-                }
+                let options = prism::Options { fine: size == 512, water_hd: size == 2048, ..Default::default() };
+                prism::detail(&mut old, options);
+                prism::detail(&mut mid, options);
                 assert_eq!(prism::water(&old, &mut mid, time), [1, 1, usize::from(time)]);
                 let Cmd::Model(m) = &mid.cmds[0] else { unreachable!() };
                 let e = m.edits.as_ref().unwrap();
-                let size = if fine { 512 } else { 128 };
                 assert_eq!(e.tex, Some(TexRef::SampledFrame { width: size, height: size }));
                 assert_eq!(e.st[0].2, [if time { 28 } else { 36 }, 41]);
                 assert_eq!(input, make(36));
             }
         }
+    }
+    #[test]
+    fn canal_options_do_not_touch_other_draws_or_originals() {
+        use super::super::prism::{self, Options, WaterLayer};
+        use piney_render::{Filter, TexRef, VertexEdits};
+        let other = draw(1, 0.);
+        let mut scroll = draw(2, 0.);
+        let Cmd::Model(m) = &mut scroll else { unreachable!() };
+        m.file = "wat1".into();
+        m.tex.filter = Filter::Nearest;
+        let mut reflection = scroll.clone();
+        let Cmd::Model(m) = &mut reflection else { unreachable!() };
+        m.edits = Some(
+            VertexEdits {
+                st: vec![(0, 0, [10, 20])],
+                tex: Some(TexRef::SampledFrame { width: 128, height: 128 }),
+                ..Default::default()
+            }
+            .into(),
+        );
+        let input = scene(vec![other.clone(), scroll.clone(), reflection.clone()]);
+        for (layer, n) in [(WaterLayer::All, 3), (WaterLayer::Reflection, 2), (WaterLayer::Scroll, 2)] {
+            let mut f = input.clone();
+            prism::detail(
+                &mut f,
+                Options { water_hd: true, water_linear: true, water_layer: layer, ..Default::default() },
+            );
+            assert_eq!(f.cmds.len(), n);
+            assert_eq!(f.cmds[0], other);
+            for c in &f.cmds[1..] {
+                let Cmd::Model(m) = c else { unreachable!() };
+                assert_eq!(m.tex.filter, Filter::Linear);
+                if let Some(edits) = &m.edits {
+                    assert!(layer != WaterLayer::Scroll);
+                    assert_eq!(edits.tex, Some(TexRef::SampledFrame { width: 2048, height: 2048 }));
+                } else {
+                    assert!(layer != WaterLayer::Reflection);
+                }
+            }
+        }
+        assert_eq!(input, scene(vec![other, scroll, reflection]));
+        let mut stock = input.clone();
+        prism::detail(&mut stock, Options::default());
+        assert_eq!(stock, input);
     }
     #[test]
     fn only_scroll_wat1_and_reject_ambiguous_rows() {

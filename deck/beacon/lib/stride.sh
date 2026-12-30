@@ -10,6 +10,9 @@ scale=3
 logging=yes
 shape=4:3
 water=both
+water_hd=off
+water_linear=off
+water_layer=all
 hud=on
 gate=on
 field=on
@@ -34,6 +37,10 @@ for option in "$@"; do
         timeonly) water=timing ;;
         fineonly) water=resolution ;;
         stockwater) water=stock ;;
+        waterhd) water_hd=on ;;
+        waterlinear) water_linear=on ;;
+        reflectiononly) water_layer=reflection ;;
+        scrollonly) water_layer=scroll ;;
         *) printf 'See START-HERE.txt for valid switches. Example: bash PlayBeacon.sh Wide NoLog\n' >&2; exit 2 ;;
     esac
 done
@@ -55,11 +62,11 @@ if [[ -d "$store/pivot-profile/memcard/slot1" ]]; then preview="$store/pivot-pro
 if [[ -d "$store/shadow-profile/memcard/slot1" ]]; then preview="$store/shadow-profile"; fi
 if [[ -d "$store/scenery-profile/memcard/slot1" ]]; then preview="$store/scenery-profile"; fi
 kit=Beacon
-release='Beacon 2'
-for older in stride return orbit anchor ripple journal prism ember beacon; do
+release='Beacon 3 (Canal)'
+for older in stride return orbit anchor ripple journal prism ember beacon beacon2; do
     if [[ -d "$store/$older-profile/memcard/slot1" ]]; then preview="$store/$older-profile"; fi
 done
-profile="$store/beacon2-profile"
+profile="$store/beacon3-profile"
 cd -- "$root"
 message() {
     printf '%s\n' "$1" >&2
@@ -164,6 +171,12 @@ if [[ "$method" != vanilla ]]; then
     if [[ $bubbles == off ]]; then args+=(--deck-no-bubbles); fi
     if [[ $water == both || $water == timing ]]; then args+=(--deck-water-time); fi
     if [[ $water == both || $water == resolution ]]; then args+=(--deck-water-fine); fi
+    if [[ $water_hd == on ]]; then args+=(--deck-water-hd); fi
+    if [[ $water_linear == on ]]; then args+=(--deck-water-linear); fi
+    case "$water_layer" in
+        reflection) args+=(--deck-water-reflection-only);;
+        scroll) args+=(--deck-water-scroll-only);;
+    esac
 fi
 case "$mode" in
     trial)
@@ -243,13 +256,14 @@ awk -f "$root/lib/timeline.awk" "$run/redraw.csv" > "$run/timeline.csv"
     fi
     if [[ $kit == Beacon ]]; then
         printf 'Owner matching %s. Smoke and clouds %s. Shadow scale %sx. HUD %s. Gate %s. Field FX %s. Bubble motion %s.\n' "$owners" "$smoke" "$shadow" "$hud" "$gate" "$field" "$bubbles"
-        printf 'Picture shape %s. Water %s. Capture limit 15 minutes.\n' "$shape" "$water"
+        printf 'Picture shape %s. Water %s, HD %s, linear %s, layers %s. Capture limit 15 minutes.\n' "$shape" "$water" "$water_hd" "$water_linear" "$water_layer"
+        awk -f "$root/lib/setup.awk" "$run/redraw.csv" > "$run/setup.csv"
         awk -v data="$run/beacon.csv" -f "$root/lib/beacon.awk" "$run/redraw.csv"
         awk -v data="$run/effects.csv" -f "$root/lib/ember.awk" "$run/redraw.csv"
         awk -f "$root/lib/focus.awk" "$run/markers.csv" "$run/effects.csv" > "$run/focus.csv"
         awk -v data="$run/movement.csv" -f "$root/lib/orbit.awk" "$run/redraw.csv"
     fi
-    printf 'Build %s. Extra runtime texture budget %s MiB.\n' "$release (Toyz 728d134 + Deck changes)" "$PINEY_DECK_CACHE_MIB"
+    printf 'Build %s. Extra runtime texture budget %s MiB.\n' "$release (Toyz 905bce6 + Deck changes)" "$PINEY_DECK_CACHE_MIB"
 } > "$run/summary.txt"
 cat "$run/summary.txt"
 

@@ -46,6 +46,8 @@ impl Session {
     /// The change of scene once its fade out is drawn: the old mode 6 left,
     /// the next set up.
     pub(super) fn change_scene(&mut self) -> Result<(), String> {
+        use piney_world::deck_probe::{SetupPhase, phase};
+        let leaving = phase(SetupPhase::Leave);
         let stage = std::mem::replace(&mut self.stage, Stage::Gone);
         // gcmn stays resident through mode 6: its menu lists go on.
         let (mut state, vm, globals) = match stage {
@@ -59,6 +61,8 @@ impl Session {
                 return Err("a change of scene outside The World".into());
             }
         };
+        drop(leaving);
+        let routing = phase(SetupPhase::Route);
         match self.pending.take() {
             Some(SceneTo::Words(words)) => {
                 let server = self.carry.scene.server;
@@ -75,6 +79,7 @@ impl Session {
             Some(SceneTo::Made(_)) | None => {}
         }
         self.carry.rules_leave(&mut state.rules);
+        drop(routing);
         self.stage = self.world_stage(state, vm, true)?;
         if let Stage::Area(a) = &mut self.stage {
             a.ui_mut().set_globals(globals);

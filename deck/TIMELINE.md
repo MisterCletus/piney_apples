@@ -6,6 +6,10 @@
 
 The first Deck photo showed **20 FPS and 49.2 ms** in Mac Anu. Dropping from 3× to 1× looked worse and felt about the same. The Stride Control run had **zero missed presentation slots in normal-speed field play**, yet the tester could still see occasional judder. The photo measured Gamescope output. The traces measure the application's submissions. They answer different questions.
 
+## December 30 · Beacon 3 (Canal)
+
+Beacon 2 testing confirms the selection cursor feels smooth. Keep that path. Active normal-speed turns are almost universally interpolated; the water seams, sconces, health bars, pickup/show-message boundary and spell/death effects still need isolation. The late field display wait began near one minute after the final marker; separate idle behavior from active rendering. Setup stalls (up to 225 ms gaps) are inside scene construction, not explained by GPU headroom. The next build keeps the exact Beacon 2 defaults, adds opt-in 2048×2048 reflection sampling/linear water filtering and layer isolation, and measures CPU setup and menu/task scopes. See [Beacon 3 notes](beacon/README.md). Prioritize Toyz's draw identities once available; continue upstream changes as small, stock-default pull requests.
+
 ## December 30 · Split for upstream review
 
 [Beacon 2 notes and measurements](beacon/README.md) cover the three Beacon 1 runs. Beacon 2 is a fork-only experiment on v0.1.19. Keep the journal, CSVs, test switches, kit history and controls here.

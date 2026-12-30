@@ -1080,6 +1080,9 @@ impl App {
             } else if self.redraw_trace.is_some() {
                 piney_world::deck_probe::begin();
             }
+            if self.redraw_trace.is_some() {
+                piney_world::deck_probe::enable_timings();
+            }
             self.deck.history.3.glow_mode = self.deck.glow_mode;
             self.deck.history.3.anchor_mode = self.deck.anchor_mode;
             self.deck.history.3.ripple = self.deck.ripple;
@@ -1096,6 +1099,10 @@ impl App {
                 self.deck.previous_follow = if probe.shown_radius.is_some() { probe.follow } else { None };
                 self.deck.display_screen = probe.screen;
                 if let Some(trace) = &mut self.redraw_trace {
+                    let mut probe = probe;
+                    for (now, prior) in probe.phase_us.iter_mut().zip(trace.stages.probe.phase_us) {
+                        *now = now.saturating_add(prior);
+                    }
                     trace.stages.probe = probe;
                 }
             }
@@ -2397,6 +2404,10 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
             "--deck-prism" => deck.prism.smooth = true,
             "--deck-water-time" => deck.prism.reflection = true,
             "--deck-water-fine" => deck.prism.fine = true,
+            "--deck-water-hd" => deck.prism.water_hd = true,
+            "--deck-water-linear" => deck.prism.water_linear = true,
+            "--deck-water-reflection-only" => deck.prism.water_layer = deck::WaterLayer::Reflection,
+            "--deck-water-scroll-only" => deck.prism.water_layer = deck::WaterLayer::Scroll,
             "--deck-ripple" => deck.ripple = true,
             "--deck-anchor" => deck.anchor_mode = deck::Pivot::Show,
             "--deck-anchor-observe" => deck.anchor_mode = deck::Pivot::Observe,
@@ -2511,7 +2522,7 @@ pub fn run(args: impl IntoIterator<Item = String>) -> ExitCode {
                 println!("--deck-models: recover nearby animated models in world space");
                 println!("--deck-town: extend Return to cleared town contacts");
                 println!(
-                    "--deck-anchor / --deck-anchor-observe  Sample paw dust, status sprites and the primary cursor\n--deck-journal  History with Start + Select, L3 + Up or F4\n--deck-hud  Smooth actor-linked targeting and combat marks\n--deck-gate  Sample the Chaos Gate on stable gate pages\n--deck-field-fx  Smooth field fades and lens flares\n--deck-no-bubbles  Keep original NPC speech motion\n--deck-ember  Interpolate smoke, clouds and drifting masks\n--deck-owners  Require matching shadow owners\n--deck-prism  Smooth bubble groups and pickup particles\n--deck-water-time  Half-step canal coordinates\n--deck-water-fine  Sample the canal image at 512x512\n--deck-ripple  Add water, magic circle sparks and chest shadow pairing to Anchor"
+                    "--deck-anchor / --deck-anchor-observe  Sample paw dust, status sprites and the primary cursor\n--deck-journal  History with Start + Select, L3 + Up or F4\n--deck-hud  Smooth actor-linked targeting and combat marks\n--deck-gate  Sample the Chaos Gate on stable gate pages\n--deck-field-fx  Smooth field fades and lens flares\n--deck-no-bubbles  Keep original NPC speech motion\n--deck-ember  Interpolate smoke, clouds and drifting masks\n--deck-owners  Require matching shadow owners\n--deck-prism  Smooth bubble groups and pickup particles\n--deck-water-time  Half-step canal coordinates\n--deck-water-fine  Sample the canal image at 512x512\n--deck-water-hd  Experimental 2048x2048 canal reflection grid\n--deck-water-linear  Linear sampling on all wat1 layers\n--deck-water-reflection-only / --deck-water-scroll-only  Isolate canal layers\n--deck-ripple  Add water, magic circle sparks and chest shadow pairing to Anchor"
                 );
                 println!("--deck-glow / --deck-glow-observe: smooth or measure dungeon glow sprites");
                 println!("--deck-return / --deck-return-observe: ease or observe large follow camera releases");

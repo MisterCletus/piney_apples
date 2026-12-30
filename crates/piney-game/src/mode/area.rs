@@ -2069,6 +2069,7 @@ impl Mode for AreaMode {
             && self.setup != Setup::Left
             && self.leaving.is_none()
         {
+            let _phase = piney_world::deck_probe::phase(piney_world::deck_probe::SetupPhase::Menu);
             self.menu_task(pad, &mut ctx);
         }
         // A Ryu Book's cover stream, stepped by the menu task: its frame
@@ -2106,6 +2107,7 @@ impl Mode for AreaMode {
             let wctx = if self.world_hidden { &mut unseen } else { &mut ctx };
             self.world.set_menu_open(self.ui.menu_type() != -1);
             let mut fader = MenuFader(&mut self.ui.ctrl.menu_fade);
+            let _phase = piney_world::deck_probe::phase(piney_world::deck_probe::SetupPhase::WorldStep);
             self.world.step_into_with(pad, wctx, &mut fader);
         }
         if dbg {

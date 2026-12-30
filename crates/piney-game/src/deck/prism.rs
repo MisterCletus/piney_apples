@@ -14,6 +14,17 @@ pub(crate) struct Options {
     pub ember: bool,
     pub reflection: bool,
     pub fine: bool,
+    pub water_hd: bool,
+    pub water_linear: bool,
+    pub water_layer: WaterLayer,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum WaterLayer {
+    #[default]
+    All,
+    Reflection,
+    Scroll,
 }
 
 fn label(p: &Prim, id: u32) -> bool {
@@ -73,24 +84,57 @@ pub(super) fn bubbles(frame: &mut Frame, old: &[Bubble], new: &[Bubble], apply: 
     stats
 }
 
-fn reflection(e: &VertexEdits) -> bool {
+fn sampled_reflection(e: &VertexEdits) -> bool {
     matches!(
         e.tex,
-        Some(TexRef::SampledFrame { width: 128, height: 128 } | TexRef::SampledFrame { width: 512, height: 512 })
-    ) && !e.st.is_empty()
-        && e.z.is_empty()
+        Some(
+            TexRef::SampledFrame { width: 128, height: 128 }
+                | TexRef::SampledFrame { width: 512, height: 512 }
+                | TexRef::SampledFrame { width: 2048, height: 2048 }
+        )
+    ) && e.z.is_empty()
         && e.rgb.is_empty()
 }
-pub(super) fn resolution(frame: &mut Frame) {
-    for cmd in frame.cmds.iter_mut().filter(|c| super::pose::is_water(c)) {
-        if let Cmd::Model(m) = cmd
-            && let Some(ed) = &mut m.edits
-            && reflection(ed)
-        {
-            std::sync::Arc::make_mut(&mut ed.0).tex = Some(TexRef::SampledFrame { width: 512, height: 512 });
-        }
-    }
+fn reflection(e: &VertexEdits) -> bool {
+    sampled_reflection(e) && !e.st.is_empty()
 }
+// Optional comparison: the virtual reflection sampling grid, not a new
+// texture asset. Isolate only wat1's reflection and two authored scroll layers.
+pub(super) fn detail(frame: &mut Frame, options: Options) {
+    if !(options.fine || options.water_hd || options.water_linear || options.water_layer != WaterLayer::All) {
+        return;
+    }
+    let size = if options.water_hd {
+        Some(2048)
+    } else if options.fine {
+        Some(512)
+    } else {
+        None
+    };
+    frame.cmds.retain_mut(|cmd| {
+        if !super::pose::is_water(cmd) {
+            return true;
+        }
+        let Cmd::Model(m) = cmd else {
+            return true;
+        };
+        let reflected = m.edits.as_ref().is_some_and(|e| sampled_reflection(e));
+        let scrolling = m.edits.is_none();
+        if (options.water_layer == WaterLayer::Reflection && scrolling)
+            || (options.water_layer == WaterLayer::Scroll && reflected)
+        {
+            return false;
+        }
+        if options.water_linear && (scrolling || reflected) {
+            m.tex.filter = piney_render::Filter::Linear;
+        }
+        if let (true, Some(size), Some(ed)) = (reflected, size, &mut m.edits) {
+            std::sync::Arc::make_mut(&mut ed.0).tex = Some(TexRef::SampledFrame { width: size, height: size });
+        }
+        true
+    });
+}
+
 // Compare identity and ST topology before changing any part of WaterZero.
 // Reject large on-screen projection jumps and unsigned coordinate wraps.
 fn half_st(a: &VertexEdits, b: &mut VertexEdits, show: bool) -> Option<bool> {

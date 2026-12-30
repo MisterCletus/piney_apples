@@ -3,6 +3,8 @@ use std::cell::Cell;
 #[derive(Default, Clone, Copy)]
 pub struct Probe {
     town: bool,
+    pub phase_us: [u64; 11],
+    time_phases: bool,
     pub desired: Option<f32>,
     pub release: bool,
     pub target_delta: Option<f32>,
@@ -48,6 +50,39 @@ pub fn begin() {
 }
 pub fn end() -> Probe {
     STEP.take().unwrap_or_default()
+}
+/// Timed scopes are observation-only: no game timers or state are changed.
+#[derive(Clone, Copy)]
+pub enum SetupPhase {
+    Leave,
+    Route,
+    LoadCard,
+    DiscSetup,
+    WorldTotal,
+    Geometry,
+    Actors,
+    Map,
+    Mode,
+    Menu,
+    WorldStep,
+}
+pub struct PhaseTimer(Option<std::time::Instant>, SetupPhase);
+pub fn enable_timings() {
+    observe(|p| p.time_phases = true);
+}
+pub fn phase(phase: SetupPhase) -> PhaseTimer {
+    PhaseTimer(STEP.get().is_some_and(|p| p.time_phases).then(std::time::Instant::now), phase)
+}
+impl Drop for PhaseTimer {
+    fn drop(&mut self) {
+        if let Some(start) = self.0 {
+            let us = start.elapsed().as_micros().min(u64::MAX as u128) as u64;
+            observe(|p| {
+                let slot = &mut p.phase_us[self.1 as usize];
+                *slot = slot.saturating_add(us);
+            });
+        }
+    }
 }
 /// Record a running footstep effect request after the effect system ran.
 /// A successful allocation may still be outside the camera view.

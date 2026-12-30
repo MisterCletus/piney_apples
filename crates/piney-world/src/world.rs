@@ -485,6 +485,8 @@ impl World {
         carry: &mut Carry,
         at: crate::Arrival,
     ) -> piney_data::Result<World> {
+        use crate::deck_probe::{SetupPhase, phase};
+        let geometry = phase(SetupPhase::Geometry);
         // ccThFieldDisp's delete as the last scene ended (INF main
         // 0x001a440c): WORLD_MAN::Quit, game.area already this scene's.
         // Then GO(0) clears every dungeon's entryFlag (0x001a03b8), GO(1)
@@ -620,6 +622,8 @@ impl World {
             }
             (a, _) => return Err(piney_data::Error::NotFound(format!("area {a}: not a field or a dungeon"))),
         };
+        drop(geometry);
+        let actors = phase(SetupPhase::Actors);
         // ccGetStartPositions: WORLD_MAN::SetCharPosition in the area.
         let (pos, rot, starts) = area.start(&scene);
         let data = piney_data::keyed::Keyed::made_by(iso.volume()?, |_| crate::combat::BattleData::read(iso))?;
@@ -654,6 +658,8 @@ impl World {
             requests.push(Request::Game(crate::Request::EnableReset(false)));
             Phase::FadeOut(0)
         };
+        drop(actors);
+        let _map = crate::deck_probe::phase(SetupPhase::Map);
         // WORLD::Init's or the DUNGEON constructor's map.
         if let Err(e) = area.setup_map(&archive, volume, &scene) {
             tracing::warn!("the area's map: {e}");

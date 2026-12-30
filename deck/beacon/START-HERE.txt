@@ -1,38 +1,37 @@
-Piney Deck • Beacon 2 • US Infection • Linux x86-64
+Piney Deck • Beacon 3 (Canal) • US Infection • Linux x86-64
 December 30, 2026
 
-Extract PineyDeck-Beacon2-Linux.tar.gz into a fresh directory.
-Open PineyDeckBeacon2 in Dolphin. Right-click inside, open a terminal and run
+Extract PineyDeck-Beacon3-Linux.tar.gz into a fresh directory.
+Open PineyDeckBeacon3 in Dolphin, open a terminal and run
 
+    bash PlayBeacon.sh Wide WaterHD WaterLinear
+
+On first use, the launcher copies your newest earlier test card, preferring
+Beacon 2. All launchers share the new beacon3-profile, leaving earlier cards
+and original game data untouched. Initial data preparation may take time.
+
+Water comparison: same stretch of canal, same zoom, same camera turn.
     bash PlayBeacon.sh Wide
+    bash PlayBeacon.sh Wide WaterHD WaterLinear
+If flicker persists, isolate its source:
+    bash PlayBeacon.sh Wide ReflectionOnly WaterHD WaterLinear
+    bash PlayBeacon.sh Wide ScrollOnly WaterLinear
+The isolated canal looks deliberately incomplete. WaterHD changes the
+reflection's virtual sampling grid from 512x512 to 2048x2048. WaterLinear
+requests linear filtering on all three canal layers, not new asset detail.
 
-Keep your game data and test cards in place. The first run may take a few
-minutes to prepare data. It copies an earlier test card, preferring Beacon 1.
-All three launchers share the Beacon 2 copy. Earlier cards stay separate.
+Then warp out, pick up one item, open a chest, turn past the sconces,
+cast a skill such as Vaz Kruz, and cross field/dungeon boundaries twice.
+After each hitch, double-tap fast-forward; give the game a few seconds
+between actions. For item pickups, note whether the hitch happens before,
+during or after the notification appears. Quit normally within 15 minutes.
+Send the new results ZIP. setup.csv isolates expensive setup/task scopes.
 
-One short run
-  1. From startup, watch the gate, then turn past the canal and warp out.
-     Mark after the hitch. Wait five seconds before moving.
-  2. Face the same outdoor light and slowly turn across it twice.
-  3. In combat, open a skill or item target menu. Keep one target for
-     a full pulse before switching. Watch the cursor during the cast.
-  4. If convenient, open a chest or pick up a field item and mark it.
-     Note the item and what opened on screen. If a footfall sounds late,
-     mark that separately and say if it led or followed the foot.
+    bash PlayBeacon.sh Wide NoLog          Skip capture entirely
+    bash PlayControl.sh Wide               Disable HUD, gate and field additions
+    bash PlayVanilla.sh                    No Deck enhancements or logging
 
-Double-tap fast-forward just AFTER a problem and resume normal speed.
-Quit normally within 15 minutes of entering play. Send the new ZIP next to
-PlayBeacon.sh and a few words per marker in order. If needed zip only that
-run's results folder. Keep private logs, saves and game data local.
-
-Optional comparisons
-    bash PlayBeacon.sh Wide StockBubbles   Only disable bubble smoothing
-    bash PlayControl.sh Wide               Disable new HUD, gate and field changes
-    bash PlayBeacon.sh Wide Shadows1x      Original shadow buffer size
-    bash PlayBeacon.sh Wide NoLog          Skip performance recording
-    bash PlayVanilla.sh                    No Deck motion, journal or logging flags
-
-Enhanced and Control use FineShadows (2x) and both Prism water changes.
-Omit Wide for 4:3. Start + Select opens history. Release both, then B closes.
-Remove any Escape mapping on that combination. F4 or L3 + D-pad Up also work.
-See README.md for overrides and known limits.
+Existing options include FineOnly, TimeOnly, StockWater, StockBubbles,
+NoHUD, NoGate, NoFieldFX, Shadows1x through Shadows4x, and 1/2/3 render scale.
+StockWater alone restores the stock canal; do not combine it with WaterHD
+or WaterLinear if testing the unmodified canal. Start + Select opens history.
